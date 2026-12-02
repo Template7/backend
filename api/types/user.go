@@ -18,12 +18,15 @@ type HttpUserInfoRespData struct {
 	Email    string `json:"email" example:"example@email.com"`
 }
 
+// HttpCreateUserReq: the operator role exists in the proto but has no
+// permissions yet, so it can't be assigned.
 type HttpCreateUserReq struct {
-	Username string `json:"username" binding:"required" example:"username"`
-	Password string `json:"password" binding:"required" example:"password"`
-	Role     string `json:"role" binding:"oneof=admin operator user" example:"user"`
-	Nickname string `json:"nickname" example:"nickname"`
-	Email    string `json:"email" example:"example@email.com"`
+	Username string `json:"username" binding:"required,min=3,max=64" example:"username"`
+	// 8 to 72 bytes (bcrypt's limit; checked again in the service)
+	Password string `json:"password" binding:"required,min=8,max=72" example:"password"`
+	Role     string `json:"role" binding:"required,oneof=admin user" example:"user"`
+	Nickname string `json:"nickname" binding:"max=64" example:"nickname"`
+	Email    string `json:"email" binding:"omitempty,email,max=128" example:"example@email.com"`
 }
 
 func (h HttpCreateUserReq) ToProto() *userV1.CreateUserRequest {
@@ -42,12 +45,14 @@ type HttpCreateUserResp struct {
 }
 
 type HttpCreateUserRespData struct {
-	UserId         string `json:"userId" example:"f47ac10b-58cc-0372-8567-0e02b2c3d479"`
+	UserId string `json:"userId" example:"f47ac10b-58cc-0372-8567-0e02b2c3d479"`
+	// ActivationCode is empty if it couldn't be stored; get one from
+	// POST /admin/v1/users/{userId}/activation-code
 	ActivationCode string `json:"activationCode" example:"0b25b3a8-2e85-452b-8d54-527f7e68a875"`
 }
 
 type HttpUpdateUserInfoReq struct {
-	Nickname string `json:"nickname" binding:"required" example:"nickname"`
+	Nickname string `json:"nickname" binding:"required,max=64" example:"nickname"`
 }
 
 type HttpGetUserWalletsResp struct {
@@ -66,7 +71,7 @@ type HttpGetUserWalletsRespDataBalance struct {
 }
 
 type HttpActivateUserReq struct {
-	ActivationCode string `json:"activationCode"`
+	ActivationCode string `json:"activationCode" binding:"required,max=64"`
 }
 
 type HttpActivateUserResp struct {
@@ -76,4 +81,13 @@ type HttpActivateUserResp struct {
 
 type HttpActivateUserRespData struct {
 	Success bool `json:"success"`
+}
+
+type HttpReissueActivationCodeResp struct {
+	HttpRespBase
+	Data HttpReissueActivationCodeRespData `json:"data"`
+}
+
+type HttpReissueActivationCodeRespData struct {
+	ActivationCode string `json:"activationCode" example:"0b25b3a8-2e85-452b-8d54-527f7e68a875"`
 }

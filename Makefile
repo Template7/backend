@@ -33,6 +33,6 @@ run:
 	./bin/backend
 
 image:
-	docker-compose -f ./build/docker-compose.yaml build
+	COMMIT_HASH=$$(git rev-parse --short HEAD) docker compose -f ./build/docker-compose.yaml build
 
 all: generate build run

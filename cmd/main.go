@@ -12,6 +12,16 @@ import (
 	"time"
 )
 
+// server timeouts: a slow or idle client can't hold a connection forever
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 15 * time.Second
+	writeTimeout      = 30 * time.Second
+	idleTimeout       = 60 * time.Second
+	maxHeaderBytes    = 64 << 10
+	shutdownTimeout   = 30 * time.Second
+)
+
 // @title Backend API
 // @version 1.0
 // @description API Documentation
@@ -22,14 +32,24 @@ import (
 // @securityDefinitions.apikey BearerAuth
 // @in header
 // @name Authorization
+// @description "Bearer <token>" (a bare token is accepted too)
 
 // schemes http
 func main() {
 	app := InitializeApp()
 	srv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", app.config.Service.Port),
-		Handler: app.SetupRoutes(),
+		Addr:              fmt.Sprintf(":%d", app.config.Service.Port),
+		Handler:           app.SetupRoutes(),
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 	}
+
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go app.CleanIdempotencyKeys(ctx)
 
 	go func() {
 		app.Log.With("port", app.config.Service.Port).Info("server started")
@@ -43,10 +63,11 @@ func main() {
 	<-quit
 
 	app.Log.Info("shutdown server")
+	stop()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(shutdownCtx); err != nil {
 		app.Log.WithError(err).Panic("fail to shutdown server")
 	}
 

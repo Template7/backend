@@ -28,6 +28,8 @@ cache:
 auth:
   rbacModelPath: "./config/rbac_model.conf"
   jwtSecret: "" # set via T7_AUTH_JWTSECRET (min 32 chars)
+  accessTokenTtlMinutes: 10
+  refreshTokenTtlHours: 168 # sliding: each refresh extends the session
   login:
     maxFailuresPerUser: 5
     maxFailuresPerIp: 20

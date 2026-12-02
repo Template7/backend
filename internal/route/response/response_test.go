@@ -24,7 +24,7 @@ func run(t *testing.T, h gin.HandlerFunc) (*httptest.ResponseRecorder, types.Htt
 	nextCalled := false
 	r := gin.New()
 	r.GET("/x", func(c *gin.Context) {
-		c.Request.Header.Set(HeaderRequestId, "req-1")
+		SetRequestId(c, "req-1")
 		h(c)
 	}, func(c *gin.Context) { nextCalled = true })
 
@@ -55,7 +55,7 @@ func TestError_UsesStatusAndCodeOfT7Error(t *testing.T) {
 		if w.Code != tc.status || body.Code != int(tc.err.Code) || body.Message != tc.err.Message {
 			t.Errorf("%s: got %d %+v, want %d code %d", tc.err.Message, w.Code, body, tc.status, tc.err.Code)
 		}
-		if body.RequestId != "req-1" {
+		if body.RequestId != "req-1" || w.Header().Get(HeaderRequestId) != "req-1" {
 			t.Errorf("%s: request id = %q", tc.err.Message, body.RequestId)
 		}
 		if next {
@@ -75,5 +75,13 @@ func TestError_DetailIsNotLeaked(t *testing.T) {
 	w, _, _ := run(t, func(c *gin.Context) { Error(c, t7Error.DbOperationFail.WithDetail("SELECT secret FROM x")) })
 	if got := w.Body.String(); strings.Contains(got, "secret") {
 		t.Fatalf("detail leaked into response: %s", got)
+	}
+}
+
+func TestError_DetailIsLoggedViaError(t *testing.T) {
+	// the logger records err.Error(); it must carry the detail
+	err := t7Error.DbOperationFail.WithDetail("deadlock found")
+	if !strings.Contains(err.Error(), "deadlock found") {
+		t.Fatalf("Error() = %q, detail missing", err.Error())
 	}
 }

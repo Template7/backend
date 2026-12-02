@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Template7/backend/internal/auth"
+	"github.com/Template7/backend/internal/route/response"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/backend/internal/user"
 	"github.com/Template7/common/logger"
@@ -26,6 +27,10 @@ func (f fakeAuth) ParseToken(_ context.Context, _ string) (*auth.UserTokenClaims
 
 func (f fakeAuth) CheckPermission(_ context.Context, _, _, _ string) bool {
 	return f.allow
+}
+
+func (f fakeAuth) GetUserRole(_ context.Context, _ string) (authV1.Role, error) {
+	return authV1.Role_user, nil
 }
 
 // fakeUsers returns dbStatus as the user's current status; -1 means the user is gone.
@@ -118,15 +123,59 @@ func TestRequest_ClientCannotSetRequestId(t *testing.T) {
 	m := newTestController(authV1.AccountStatus_activated)
 	r := gin.New()
 	var got string
-	r.GET("/x", m.Request, func(c *gin.Context) { got = c.GetHeader(HeaderRequestId) })
+	r.GET("/x", m.Request, func(c *gin.Context) { got = response.RequestId(c) })
 
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
-	req.Header.Set(HeaderRequestId, "client-chosen")
-	r.ServeHTTP(httptest.NewRecorder(), req)
+	req.Header.Set(response.HeaderRequestId, "client-chosen")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
 
 	if got == "" || got == "client-chosen" {
 		t.Fatalf("request id must be server-generated, got %q", got)
 	}
+	if h := w.Header().Get(response.HeaderRequestId); h != got {
+		t.Fatalf("X-Request-Id response header = %q, want %q", h, got)
+	}
+}
+
+func TestBearerToken(t *testing.T) {
+	cases := map[string]string{
+		"Bearer abc":   "abc",
+		"bearer abc":   "abc",
+		"BEARER  abc ": "abc",
+		"abc":          "abc",
+		"":             "",
+		"Bearer ":      "Bearer",
+	}
+	for in, want := range cases {
+		if got := bearerToken(in); got != want {
+			t.Errorf("bearerToken(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestAuthToken_UsesCurrentRoleNotTokenClaim(t *testing.T) {
+	// the token claims "user"; a changed role must win
+	gin.SetMode(gin.TestMode)
+	m := New(fakeUsers{dbStatus: authV1.AccountStatus_activated}, roleAuth{role: authV1.Role_admin}, logger.New("error", "console", "test"))
+	r := gin.New()
+	var role string
+	r.GET("/x", m.AuthToken, func(c *gin.Context) { role = c.GetString(Role) })
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set("Authorization", "Bearer token")
+	r.ServeHTTP(httptest.NewRecorder(), req)
+	if role != authV1.Role_admin.String() {
+		t.Fatalf("role = %q, want admin", role)
+	}
+}
+
+type roleAuth struct {
+	fakeAuth
+	role authV1.Role
+}
+
+func (f roleAuth) GetUserRole(_ context.Context, _ string) (authV1.Role, error) {
+	return f.role, nil
 }
 
 func TestPermission_DeniedIs403(t *testing.T) {
@@ -149,5 +198,34 @@ func TestBlockedAccountIs403(t *testing.T) {
 	code, _ := serve(newTestController(authV1.AccountStatus_blocked).AuthToken)
 	if code != http.StatusForbidden {
 		t.Fatalf("want 403, got %d", code)
+	}
+}
+
+type sessionAuth struct {
+	fakeAuth
+	ended bool
+}
+
+func (f sessionAuth) ParseToken(_ context.Context, _ string) (*auth.UserTokenClaims, error) {
+	return &auth.UserTokenClaims{UserId: "user-1", Sid: "sid-1"}, nil
+}
+
+func (f sessionAuth) CheckSession(_ context.Context, claims *auth.UserTokenClaims) error {
+	if f.ended || claims.Sid == "" {
+		return t7Error.SessionEnded
+	}
+	return nil
+}
+
+func TestActiveSession(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		m := New(fakeUsers{dbStatus: authV1.AccountStatus_activated}, sessionAuth{ended: ended}, logger.New("error", "console", "test"))
+		code, reached := serve(m.AuthToken, m.ActiveSession)
+		if ended && (reached || code != http.StatusUnauthorized) {
+			t.Fatalf("ended session: code=%d reached=%v, want 401", code, reached)
+		}
+		if !ended && (!reached || code != http.StatusOK) {
+			t.Fatalf("live session: code=%d reached=%v", code, reached)
+		}
 	}
 }

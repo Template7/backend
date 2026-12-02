@@ -1,25 +1,30 @@
 # keep the Go version in sync with .github/workflows/test.yaml
 FROM golang:1.27.4-alpine AS builder
 ARG PROJECT=backend
-ARG COMMIT_HASH
-
-RUN echo "commit hash: $COMMIT_HASH"
+ARG COMMIT_HASH=unknown
 
 WORKDIR /$PROJECT
-COPY . .
+COPY go.mod go.sum ./
 RUN go mod download
+COPY . .
 
 # regenerate swagger document and dependency injection (pinned tool versions)
 RUN go run github.com/swaggo/swag/cmd/swag@v1.16.4 init -g ./cmd/main.go -q
 RUN go run github.com/google/wire/cmd/wire@v0.7.0 gen ./cmd
 
-RUN go build -ldflags="-X 'github.com/Template7/backend/internal.CommitHash=$COMMIT_HASH'" -o $PROJECT ./cmd
+RUN CGO_ENABLED=0 go build -ldflags="-X 'github.com/Template7/backend/internal.CommitHash=$COMMIT_HASH'" -o /out/backend ./cmd
 
-FROM alpine
+FROM alpine:3.22
 
-ENV PROJECT=backend
+RUN addgroup -S app && adduser -S -G app app
+WORKDIR /backend
 
-WORKDIR /$PROJECT
-COPY --from=builder /$PROJECT/$PROJECT ./
+COPY --from=builder /out/backend ./backend
+# config.yaml and rbac_model.conf are read from ./config at startup. Secrets are
+# not in the file: pass T7_AUTH_JWTSECRET, T7_DB_SQL_PASSWORD, T7_CACHE_PASSWORD
+# as env vars. Mount over /backend/config to replace the defaults.
+COPY config ./config
 
-CMD ["sh", "-c", "./$PROJECT"]
+USER app
+EXPOSE 8080
+ENTRYPOINT ["./backend"]

@@ -11,12 +11,22 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// HeaderRequestId carries the server-generated request id.
-const HeaderRequestId = "request_id"
+// HeaderRequestId carries the server-generated request id on every response.
+const HeaderRequestId = "X-Request-Id"
+
+// ctxKeyRequestId holds the request id on the gin context.
+const ctxKeyRequestId = "requestId"
+
+// SetRequestId assigns id to the request: it goes in the response header and
+// in every response body.
+func SetRequestId(c *gin.Context, id string) {
+	c.Set(ctxKeyRequestId, id)
+	c.Header(HeaderRequestId, id)
+}
 
 // RequestId returns the id assigned to the current request.
 func RequestId(c *gin.Context) string {
-	return c.GetHeader(HeaderRequestId)
+	return c.GetString(ctxKeyRequestId)
 }
 
 // Ok returns the success envelope; embed it in endpoint-specific response types.
@@ -34,8 +44,8 @@ func JSON(c *gin.Context, body interface{}) {
 }
 
 // Error aborts the request with the status and code of err. Errors that are not
-// *t7Error.Error become 500 Unknown. The error is logged here, once: 5xx as
-// Error, 4xx as Info.
+// *t7Error.Error become 500 Unknown. The error, including its detail, is logged
+// here, once: 5xx as Error, 4xx as Info. The detail is never sent to the client.
 func Error(c *gin.Context, err error) {
 	t7Err, ok := t7Error.ToT7Error(err)
 	if !ok {

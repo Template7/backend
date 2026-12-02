@@ -3,8 +3,10 @@ package user
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 
 	"github.com/Template7/backend/internal/auth"
+	"github.com/Template7/backend/internal/cache"
 	"github.com/Template7/backend/internal/db"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/common/models"
@@ -15,6 +17,9 @@ import (
 
 func (s *service) CreateUser(ctx context.Context, req *userV1.CreateUserRequest) (string, string, error) {
 	hash, err := auth.HashPassword(req.Password)
+	if errors.Is(err, auth.ErrPasswordTooLong) {
+		return "", "", t7Error.InvalidBody.WithDetail(err.Error())
+	}
 	if err != nil {
 		return "", "", t7Error.HashFail.WithDetail(err.Error())
 	}
@@ -51,19 +56,45 @@ func (s *service) CreateUser(ctx context.Context, req *userV1.CreateUserRequest)
 		return "", "", err
 	}
 
-	code := uuid.NewString()
-	if err := s.cache.SetUserActivationCode(ctx, userId, code); err != nil {
-		// the account exists; an admin can't activate it until a new code is issued
-		return userId, "", t7Error.RedisOperationFail.WithDetail(err.Error())
+	code, err := s.newActivationCode(ctx, userId)
+	if err != nil {
+		// the account exists and is usable once activated; don't report it as failed
+		s.log.WithContext(ctx).WithError(err).With("userId", userId).Error("user created without an activation code; reissue one")
+		return userId, "", nil
 	}
 	return userId, code, nil
 }
 
+func (s *service) ReissueActivationCode(ctx context.Context, userId string) (string, error) {
+	u, err := s.getUser(ctx, userId)
+	if err != nil {
+		return "", err
+	}
+	if u.Status != authV1.AccountStatus_initialized {
+		return "", t7Error.InvalidBody.WithDetail("account is not waiting for activation")
+	}
+	code, err := s.newActivationCode(ctx, userId)
+	if err != nil {
+		return "", t7Error.RedisOperationFail.WithDetail(err.Error())
+	}
+	return code, nil
+}
+
+func (s *service) newActivationCode(ctx context.Context, userId string) (string, error) {
+	code := uuid.NewString()
+	if err := s.cache.SetUserActivationCode(ctx, userId, code); err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
 func (s *service) ActivateUser(ctx context.Context, userId string, code string) error {
 	stored, err := s.cache.GetUserActivationCode(ctx, userId)
+	if cache.IsMiss(err) {
+		return t7Error.IncorrectVerifyCode.WithDetail("no activation code or expired")
+	}
 	if err != nil {
-		// missing or expired code
-		return t7Error.IncorrectVerifyCode.WithDetail(err.Error())
+		return t7Error.RedisOperationFail.WithDetail(err.Error())
 	}
 	if code == "" || subtle.ConstantTimeCompare([]byte(stored), []byte(code)) != 1 {
 		return t7Error.IncorrectVerifyCode
@@ -75,6 +106,7 @@ func (s *service) ActivateUser(ctx context.Context, userId string, code string) 
 		}
 		return t7Error.DbOperationFail.WithDetail(err.Error())
 	}
+	s.forgetStatus(ctx, userId)
 
 	// one-time code; the account is already active, so only log a failure
 	if err := s.cache.DeleteUserActivationCode(ctx, userId); err != nil {
@@ -91,6 +123,7 @@ func (s *service) DeleteUser(ctx context.Context, userId string) error {
 		}
 		return t7Error.DbOperationFail.WithDetail(err.Error())
 	}
+	s.forgetStatus(ctx, userId)
 
 	// the user row is gone, so leftovers can't be used; only log failures
 	log := s.log.WithContext(ctx).With("userId", userId)
@@ -132,12 +165,31 @@ func (s *service) UpdateInfo(ctx context.Context, userId string, info models.Use
 	return nil
 }
 
+// GetStatus is called on every authenticated request, so the status is cached
+// for statusCacheTtl. Changes made by this service clear the cache. If the cache
+// is down, the DB is read every time.
 func (s *service) GetStatus(ctx context.Context, userId string) (authV1.AccountStatus, error) {
+	if st, err := s.cache.GetUserStatus(ctx, userId); err == nil {
+		return authV1.AccountStatus(st), nil
+	} else if !cache.IsMiss(err) {
+		s.log.WithContext(ctx).WithError(err).Warn("fail to read cached user status")
+	}
+
 	data, err := s.getUser(ctx, userId)
 	if err != nil {
 		return 0, err
 	}
+	if err := s.cache.SetUserStatus(ctx, userId, int32(data.Status), statusCacheTtl); err != nil {
+		s.log.WithContext(ctx).WithError(err).Warn("fail to cache user status")
+	}
 	return data.Status, nil
+}
+
+func (s *service) forgetStatus(ctx context.Context, userId string) {
+	if err := s.cache.DeleteUserStatus(ctx, userId); err != nil {
+		s.log.WithContext(ctx).WithError(err).With("userId", userId).
+			Error("fail to clear cached user status; old status stays visible until it expires")
+	}
 }
 
 func (s *service) getUser(ctx context.Context, userId string) (models.User, error) {

@@ -5,7 +5,11 @@ package wallet
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
 
+	"github.com/Template7/backend/internal/currency"
 	"github.com/Template7/backend/internal/db"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/common/logger"
@@ -15,17 +19,32 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// MoneyRequest is one deposit, withdrawal or transfer.
+type MoneyRequest struct {
+	UserId     string // the caller; must own WalletId
+	WalletId   string // the wallet to change (transfers: the sender)
+	ToWalletId string // transfers only: the receiver, any wallet
+	Currency   v1.Currency
+	Amount     string // decimal, e.g. "12.34"; see currency.ParseAmount
+	Note       string
+
+	// IdempotencyKey is optional. A request repeated with the same key is carried
+	// out only once; the repeat succeeds without changing anything. Reusing a key
+	// for a different request is an error.
+	IdempotencyKey string
+}
+
 type Service interface {
 	GetUserWallets(ctx context.Context, userId string) ([]*v1.Wallet, error)
 	GetWallet(ctx context.Context, userId string, walletId string) (*v1.Wallet, error)
 
-	Deposit(ctx context.Context, userId string, walletId string, currency v1.Currency, amount uint32, note string) error
-	Withdraw(ctx context.Context, userId string, walletId string, currency v1.Currency, amount uint32, note string) error
+	Deposit(ctx context.Context, req MoneyRequest) error
+	Withdraw(ctx context.Context, req MoneyRequest) error
 	// Transfer moves money from one of the caller's wallets to any other wallet.
-	Transfer(ctx context.Context, userId string, fromWalletId string, toWalletId string, currency v1.Currency, amount uint32, note string) error
+	Transfer(ctx context.Context, req MoneyRequest) error
 
-	GetBalanceHistory(ctx context.Context, userId string, walletId string) ([]*v1.BalanceHistory, error)
-	GetBalanceHistoryByCurrency(ctx context.Context, userId string, walletId string, currency v1.Currency) ([]*v1.CurrencyBalanceHistory, error)
+	// GetBalanceHistory returns one page of the wallet's history, oldest first.
+	GetBalanceHistory(ctx context.Context, userId string, walletId string, q HistoryQuery) (HistoryPage, error)
 }
 
 type service struct {
@@ -74,113 +93,114 @@ func (s *service) GetWallet(ctx context.Context, userId string, walletId string)
 	return w, nil
 }
 
-func (s *service) Deposit(ctx context.Context, userId string, walletId string, currency v1.Currency, amount uint32, note string) error {
-	m, err := newMoney(currency, amount)
+func (s *service) Deposit(ctx context.Context, req MoneyRequest) error {
+	m, err := newMoney(req.Currency, req.Amount)
 	if err != nil {
 		return err
 	}
-	if err := s.checkOwner(ctx, userId, walletId); err != nil {
+	if err := s.checkOwner(ctx, req.UserId, req.WalletId); err != nil {
 		return err
 	}
 
-	return s.inTx(ctx, func(tx db.Client) error {
-		before, err := lockOne(ctx, tx, walletId, m.Currency)
+	return s.inTx(ctx, req, "deposit", m, func(tx db.Client) error {
+		before, err := lockOne(ctx, tx, req.WalletId, m.Currency)
 		if err != nil {
 			return err
 		}
-		if err := tx.AddBalance(ctx, walletId, m.Currency, m.Amount); err != nil {
+		if err := tx.AddBalance(ctx, req.WalletId, m.Currency, m.Amount); err != nil {
 			return err
 		}
 		return tx.CreateDepositHistory(ctx, models.DepositHistory{
 			Id:            newId(),
-			WalletId:      walletId,
+			WalletId:      req.WalletId,
 			Currency:      m.Currency,
 			Amount:        m.Amount,
 			BalanceBefore: before,
 			BalanceAfter:  before.Add(m.Amount),
-			Note:          note,
+			Note:          req.Note,
 		})
 	})
 }
 
-func (s *service) Withdraw(ctx context.Context, userId string, walletId string, currency v1.Currency, amount uint32, note string) error {
-	m, err := newMoney(currency, amount)
+func (s *service) Withdraw(ctx context.Context, req MoneyRequest) error {
+	m, err := newMoney(req.Currency, req.Amount)
 	if err != nil {
 		return err
 	}
-	if err := s.checkOwner(ctx, userId, walletId); err != nil {
+	if err := s.checkOwner(ctx, req.UserId, req.WalletId); err != nil {
 		return err
 	}
 
-	return s.inTx(ctx, func(tx db.Client) error {
-		before, err := lockOne(ctx, tx, walletId, m.Currency)
+	return s.inTx(ctx, req, "withdraw", m, func(tx db.Client) error {
+		before, err := lockOne(ctx, tx, req.WalletId, m.Currency)
 		if err != nil {
 			return err
 		}
 		if before.LessThan(m.Amount) {
 			return t7Error.InsufficientBalance
 		}
-		if err := tx.AddBalance(ctx, walletId, m.Currency, m.Amount.Neg()); err != nil {
+		if err := tx.AddBalance(ctx, req.WalletId, m.Currency, m.Amount.Neg()); err != nil {
 			return err
 		}
 		return tx.CreateWithdrawHistory(ctx, models.WithdrawHistory{
 			Id:            newId(),
-			WalletId:      walletId,
+			WalletId:      req.WalletId,
 			Currency:      m.Currency,
 			Amount:        m.Amount,
 			BalanceBefore: before,
 			BalanceAfter:  before.Sub(m.Amount),
-			Note:          note,
+			Note:          req.Note,
 		})
 	})
 }
 
-func (s *service) Transfer(ctx context.Context, userId string, fromWalletId string, toWalletId string, currency v1.Currency, amount uint32, note string) error {
-	if fromWalletId == toWalletId {
+func (s *service) Transfer(ctx context.Context, req MoneyRequest) error {
+	from, to := req.WalletId, req.ToWalletId
+	if from == to {
 		return t7Error.InvalidBody.WithDetail("fromWalletId and toWalletId must differ")
 	}
-	m, err := newMoney(currency, amount)
+	m, err := newMoney(req.Currency, req.Amount)
 	if err != nil {
 		return err
 	}
-	if err := s.checkOwner(ctx, userId, fromWalletId); err != nil {
+	if err := s.checkOwner(ctx, req.UserId, from); err != nil {
 		return err
 	}
 
-	return s.inTx(ctx, func(tx db.Client) error {
-		bls, err := tx.LockBalances(ctx, []string{fromWalletId, toWalletId}, m.Currency)
+	return s.inTx(ctx, req, "transfer", m, func(tx db.Client) error {
+		bls, err := tx.LockBalances(ctx, []string{from, to}, m.Currency)
 		if err != nil {
 			return err
 		}
-		senderBefore, ok := bls[fromWalletId]
+		senderBefore, ok := bls[from]
 		if !ok {
 			return t7Error.WalletNotFound
 		}
-		receiverBefore, ok := bls[toWalletId]
+		receiverBefore, ok := bls[to]
 		if !ok {
-			return t7Error.WalletNotFound.WithDetail("receiver wallet")
+			return t7Error.ReceiverWalletNotFound
 		}
 		if senderBefore.LessThan(m.Amount) {
 			return t7Error.InsufficientBalance
 		}
 
-		if err := tx.AddBalance(ctx, fromWalletId, m.Currency, m.Amount.Neg()); err != nil {
+		if err := tx.AddBalance(ctx, from, m.Currency, m.Amount.Neg()); err != nil {
 			return err
 		}
-		if err := tx.AddBalance(ctx, toWalletId, m.Currency, m.Amount); err != nil {
+		if err := tx.AddBalance(ctx, to, m.Currency, m.Amount); err != nil {
 			return err
 		}
 		return tx.CreateTransferHistory(ctx, models.TransferHistory{
 			Id:                    newId(),
-			FromWalletId:          fromWalletId,
-			ToWalletId:            toWalletId,
+			FromWalletId:          from,
+			ToWalletId:            to,
 			Currency:              m.Currency,
 			Amount:                m.Amount,
 			SenderBalanceBefore:   senderBefore,
 			SenderBalanceAfter:    senderBefore.Sub(m.Amount),
 			ReceiverBalanceBefore: receiverBefore,
 			ReceiverBalanceAfter:  receiverBefore.Add(m.Amount),
-			Note:                  note,
+			Note:                  req.Note,
 		})
 	})
 }
@@ -204,12 +224,46 @@ func (s *service) checkOwner(ctx context.Context, userId string, walletId string
 	return nil
 }
 
-// inTx runs fn in a transaction and turns storage errors into t7Errors.
-func (s *service) inTx(ctx context.Context, fn func(tx db.Client) error) error {
-	if err := s.db.Transaction(ctx, fn); err != nil {
+// errAlreadyDone ends a transaction whose idempotency key was already used for
+// the same request: nothing is changed and the caller gets success.
+var errAlreadyDone = t7Error.Unknown.WithDetail("idempotent replay")
+
+// inTx runs fn in a transaction, first claiming the request's idempotency key
+// (if any) in the same transaction, and turns storage errors into t7Errors.
+func (s *service) inTx(ctx context.Context, req MoneyRequest, op string, m models.Money, fn func(tx db.Client) error) error {
+	err := s.db.Transaction(ctx, func(tx db.Client) error {
+		if req.IdempotencyKey != "" {
+			hash := requestHash(op, req, m)
+			claimed, stored, err := tx.ClaimIdempotencyKey(ctx, req.UserId, req.IdempotencyKey, hash)
+			if err != nil {
+				return err
+			}
+			if !claimed {
+				if stored != hash {
+					return t7Error.IdempotencyKeyReused
+				}
+				return errAlreadyDone
+			}
+		}
+		return fn(tx)
+	})
+	if err == errAlreadyDone {
+		s.log.WithContext(ctx).With("idempotencyKey", req.IdempotencyKey).Info("repeated request, not carried out again")
+		return nil
+	}
+	if err != nil {
 		return dbError(err)
 	}
 	return nil
+}
+
+// requestHash identifies what a request does, so a reused key can be told apart
+// from a retry.
+func requestHash(op string, req MoneyRequest, m models.Money) string {
+	h := sha256.Sum256([]byte(strings.Join([]string{
+		op, req.WalletId, req.ToWalletId, m.Currency, m.Amount.String(), req.Note,
+	}, "\x00")))
+	return hex.EncodeToString(h[:])
 }
 
 func lockOne(ctx context.Context, tx db.Client, walletId string, currency string) (decimal.Decimal, error) {
@@ -224,20 +278,16 @@ func lockOne(ctx context.Context, tx db.Client, walletId string, currency string
 	return b, nil
 }
 
-// newMoney validates the amount and converts it without overflow
-// (uint32 -> int32 would turn amounts above math.MaxInt32 negative).
-func newMoney(currency v1.Currency, amount uint32) (models.Money, error) {
-	if amount == 0 {
-		return models.Money{}, t7Error.InvalidBody.WithDetail("amount must be greater than 0")
-	}
-	name, ok := v1.Currency_name[int32(currency)]
-	if !ok {
+// newMoney validates the currency and amount.
+func newMoney(c v1.Currency, amount string) (models.Money, error) {
+	if _, ok := v1.Currency_name[int32(c)]; !ok {
 		return models.Money{}, t7Error.InvalidBody.WithDetail("unsupported currency")
 	}
-	return models.Money{
-		Currency: name,
-		Amount:   decimal.NewFromInt(int64(amount)),
-	}, nil
+	d, err := currency.ParseAmount(c, amount)
+	if err != nil {
+		return models.Money{}, t7Error.InvalidBody.WithDetail(err.Error())
+	}
+	return models.Money{Currency: c.String(), Amount: d}, nil
 }
 
 // dbError keeps t7Errors (business errors returned inside a transaction) and

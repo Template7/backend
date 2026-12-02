@@ -5,6 +5,7 @@ package db
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/Template7/common/models"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
@@ -24,10 +25,13 @@ type Client interface {
 	UserRepo
 	WalletRepo
 	HistoryRepo
+	IdempotencyRepo
 
 	// Transaction runs fn in one DB transaction. The Client passed to fn uses that
 	// transaction; returning an error from fn rolls everything back.
 	Transaction(ctx context.Context, fn func(tx Client) error) error
+	// Ping checks the connection (readiness).
+	Ping(ctx context.Context) error
 }
 
 type UserRepo interface {
@@ -57,6 +61,13 @@ type HistoryRepo interface {
 	CreateDepositHistory(ctx context.Context, data models.DepositHistory) error
 	CreateWithdrawHistory(ctx context.Context, data models.WithdrawHistory) error
 	CreateTransferHistory(ctx context.Context, data models.TransferHistory) error
-	GetWalletBalanceHistory(ctx context.Context, walletId string) ([]models.WalletBalanceHistory, error)
-	GetWalletBalanceHistoryByCurrency(ctx context.Context, walletId string, currency string) ([]models.WalletBalanceHistory, error)
+	GetWalletBalanceHistory(ctx context.Context, walletId string, f HistoryFilter) ([]models.WalletBalanceHistory, error)
+}
+
+type IdempotencyRepo interface {
+	// ClaimIdempotencyKey records key for the user; use inside the operation's
+	// Transaction. claimed is false if the key was already used, and storedHash is
+	// then the hash of the request that used it.
+	ClaimIdempotencyKey(ctx context.Context, userId, key, requestHash string) (claimed bool, storedHash string, err error)
+	DeleteIdempotencyKeysBefore(ctx context.Context, t time.Time) (int64, error)
 }

@@ -29,7 +29,13 @@ type Config struct {
 	Auth struct {
 		RbacModelPath string
 		JwtSecret     string
-		Login         struct {
+		// AccessTokenTtlMinutes: lifetime of access tokens (default 10). Most routes
+		// only verify the signature, so a logged-out access token keeps working on
+		// them until it expires.
+		AccessTokenTtlMinutes int
+		// RefreshTokenTtlHours: a session ends if not refreshed for this long (default 168).
+		RefreshTokenTtlHours int
+		Login                struct {
 			// failed logins allowed per username / per client IP within the window;
 			// 0 uses the default
 			MaxFailuresPerUser int

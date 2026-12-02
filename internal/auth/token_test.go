@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Template7/backend/internal/cache/cachetest"
 	"github.com/Template7/common/logger"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	"github.com/golang-jwt/jwt/v5"
@@ -15,6 +16,8 @@ const testSecret = "test-secret-0123456789abcdef0123456789"
 func newTestService(secret string) *service {
 	return &service{
 		jwtSecret: []byte(secret),
+		cache:     cachetest.New(),
+		ttl:       tokenTtls{access: defaultAccessTokenTtl, refresh: defaultRefreshTokenTtl},
 		log:       logger.New("error", "console", "test"),
 	}
 }
@@ -22,7 +25,7 @@ func newTestService(secret string) *service {
 func TestToken_RoundTrip(t *testing.T) {
 	s := newTestService(testSecret)
 
-	tk, err := s.genUserToken("user-1", authV1.Role_user, authV1.AccountStatus_activated)
+	tk, err := s.genAccessToken("sid-1", "user-1", authV1.Role_user, authV1.AccountStatus_activated)
 	if err != nil {
 		t.Fatalf("gen: %v", err)
 	}
@@ -30,13 +33,16 @@ func TestToken_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
+	if claims.Sid != "sid-1" || claims.ID == "" || time.Until(claims.ExpiresAt.Time) > defaultAccessTokenTtl {
+		t.Fatalf("want sid, jti and a %s expiry: %+v", defaultAccessTokenTtl, claims)
+	}
 	if claims.UserId != "user-1" || claims.Role != authV1.Role_user.String() || claims.Status != int(authV1.AccountStatus_activated) {
 		t.Fatalf("unexpected claims: %+v", claims)
 	}
 }
 
 func TestToken_RejectsOtherSecret(t *testing.T) {
-	tk, err := newTestService("another-secret-0123456789abcdef012345").genUserToken("user-1", authV1.Role_admin, authV1.AccountStatus_activated)
+	tk, err := newTestService("another-secret-0123456789abcdef012345").genAccessToken("sid-1", "user-1", authV1.Role_admin, authV1.AccountStatus_activated)
 	if err != nil {
 		t.Fatalf("gen: %v", err)
 	}

@@ -10,14 +10,24 @@ import (
 )
 
 const (
-	userTokenTtl = 24 * time.Hour
+	defaultAccessTokenTtl  = 10 * time.Minute
+	defaultRefreshTokenTtl = 7 * 24 * time.Hour
 )
 
 type Auth interface {
-	// Login checks the credentials and returns a signed token. Failed attempts are
-	// limited per username and per clientIp (may be empty).
-	Login(ctx context.Context, username string, password string, clientIp string) (token string, err error)
+	// Login checks the credentials, starts a session and returns its tokens.
+	// Failed attempts are limited per username and per clientIp (may be empty).
+	Login(ctx context.Context, username string, password string, clientIp string) (Tokens, error)
+	// Refresh exchanges a refresh token for a new pair (the old one stops working).
+	Refresh(ctx context.Context, refreshToken string) (Tokens, error)
+	// Logout ends the session the token belongs to.
+	Logout(ctx context.Context, claims *UserTokenClaims) error
+
+	// ParseToken verifies an access token's signature and expiry (no Redis lookup).
 	ParseToken(ctx context.Context, token string) (*UserTokenClaims, error)
+	// CheckSession fails if the token's session has ended (one Redis lookup);
+	// used by sensitive routes.
+	CheckSession(ctx context.Context, claims *UserTokenClaims) error
 	// CheckPermission reports whether role sub may do act on obj (path, method).
 	CheckPermission(ctx context.Context, sub, obj, act string) bool
 

@@ -1,10 +1,15 @@
 package handler
 
 import (
-	"github.com/Template7/common/logger"
-	"github.com/gin-gonic/gin"
+	"context"
 	"net/http"
 	"time"
+
+	"github.com/Template7/backend/internal/cache"
+	"github.com/Template7/backend/internal/db"
+	"github.com/Template7/backend/internal/route/response"
+	"github.com/Template7/backend/internal/t7Error"
+	"github.com/gin-gonic/gin"
 )
 
 type hello struct {
@@ -20,11 +25,52 @@ type hello struct {
 // @Success 200 {object} hello
 // @Router / [get]
 func HelloPage(c *gin.Context) {
-	log := logger.GetLogger().WithContext(c)
-	log.Debug("handle hello page")
-
 	c.JSON(http.StatusOK, hello{
 		Message:   "hello",
 		Timestamp: time.Now(),
 	})
+}
+
+const readinessTimeout = 2 * time.Second
+
+type HealthController struct {
+	db    db.Client
+	cache cache.Interface
+}
+
+func NewHealthController(db db.Client, cache cache.Interface) *HealthController {
+	return &HealthController{db: db, cache: cache}
+}
+
+// Live reports that the process is up (liveness probe); it checks nothing else,
+// so a database outage doesn't get the pod restarted.
+// @Summary Liveness
+// @Tags Health
+// @produce json
+// @Success 200 {object} types.HttpRespBase
+// @Router /healthz [get]
+func (h *HealthController) Live(c *gin.Context) {
+	response.JSON(c, response.Ok(c))
+}
+
+// Ready reports whether MySQL and Redis answer (readiness probe).
+// @Summary Readiness
+// @Tags Health
+// @produce json
+// @Success 200 {object} types.HttpRespBase
+// @failure 503 {object} types.HttpRespError "MySQL or Redis unreachable"
+// @Router /readyz [get]
+func (h *HealthController) Ready(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), readinessTimeout)
+	defer cancel()
+
+	if err := h.db.Ping(ctx); err != nil {
+		response.Error(c, t7Error.NotReady.WithDetail("mysql: "+err.Error()))
+		return
+	}
+	if err := h.cache.Ping(ctx); err != nil {
+		response.Error(c, t7Error.NotReady.WithDetail("redis: "+err.Error()))
+		return
+	}
+	response.JSON(c, response.Ok(c))
 }

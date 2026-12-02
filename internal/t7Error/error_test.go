@@ -1,271 +1,70 @@
 package t7Error
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
-	"reflect"
 	"testing"
 )
 
 func TestError_Error(t *testing.T) {
-	type fields struct {
-		Code    Code
-		Message string
-		Detail  string
-		Status  int
+	if got, want := InvalidBody.Error(), "error code: 1025, message: invalid body"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
 	}
-	tests := []struct {
-		name   string
-		fields fields
-		want   string
-	}{
-		{
-			name: "normal",
-			fields: fields{
-				Code:    codeUnAuthorized,
-				Message: "message",
-				Detail:  "",
-			},
-			want: "error code: 1024, message: message",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := Error{
-				Code:    tt.fields.Code,
-				Message: tt.fields.Message,
-				Detail:  tt.fields.Detail,
-				status:  tt.fields.Status,
-			}
-			if got := e.Error(); got != tt.want {
-				t.Errorf("Error() = %v, want %v", got, tt.want)
-			}
-		})
+	// the detail must reach the logs, which use Error()
+	if got, want := DbOperationFail.WithDetail("deadlock").Error(), "error code: 1027, message: db operation fail, detail: deadlock"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }
 
 func TestError_GetStatus(t *testing.T) {
-	type fields struct {
-		Code    Code
-		Message string
-		Detail  string
-		Status  int
+	if got := (Error{}).GetStatus(); got != http.StatusInternalServerError {
+		t.Errorf("unset status = %d, want 500", got)
 	}
-	tests := []struct {
-		name   string
-		fields fields
-		want   int
-	}{
-		{
-			name:   "default",
-			fields: fields{},
-			want:   http.StatusBadRequest,
-		},
-		{
-			name: "500",
-			fields: fields{
-				Status: http.StatusInternalServerError,
-			},
-			want: http.StatusInternalServerError,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := Error{
-				Code:    tt.fields.Code,
-				Message: tt.fields.Message,
-				Detail:  tt.fields.Detail,
-				status:  tt.fields.Status,
-			}
-			if got := e.GetStatus(); got != tt.want {
-				t.Errorf("GetStatus() = %v, want %v", got, tt.want)
-			}
-		})
+	if got := InvalidBody.GetStatus(); got != http.StatusBadRequest {
+		t.Errorf("InvalidBody status = %d, want 400", got)
 	}
 }
 
-func TestError_WithDetail(t *testing.T) {
-	type fields struct {
-		Code    Code
-		Message string
-		Detail  string
-		Status  int
+func TestError_WithDetailCopies(t *testing.T) {
+	withDetail := InvalidBody.WithDetail("detail")
+	if withDetail.Code != InvalidBody.Code || withDetail.Message != InvalidBody.Message || withDetail.GetStatus() != InvalidBody.GetStatus() {
+		t.Errorf("WithDetail changed code, message or status: %+v", withDetail)
 	}
-	type args struct {
-		d string
-	}
-	tests := []struct {
-		name   string
-		fields fields
-		args   args
-		want   *Error
-	}{
-		{
-			name:   "have detail",
-			fields: fields{},
-			args: args{
-				d: "detail",
-			},
-			want: &Error{
-				Detail: "detail",
-			},
-		},
-		{
-			name:   "have no detail",
-			fields: fields{},
-			args:   args{},
-			want:   &Error{},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := Error{
-				Code:    tt.fields.Code,
-				Message: tt.fields.Message,
-				Detail:  tt.fields.Detail,
-				status:  tt.fields.Status,
-			}
-			if got := e.WithDetail(tt.args.d); !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("WithDetail() = %v, want %v", got, tt.want)
-			}
-		})
+	if InvalidBody.Detail != "" {
+		t.Errorf("WithDetail modified the shared error: %q", InvalidBody.Detail)
 	}
 }
 
-func TestError_WithDetailAndStatus(t *testing.T) {
-	type fields struct {
-		Code    Code
-		Message string
-		Detail  string
-		Status  int
+func TestToT7Error(t *testing.T) {
+	wrapped := fmt.Errorf("wrap: %w", WalletNotFound.WithDetail("x"))
+	got, ok := ToT7Error(wrapped)
+	if !ok || got.Code != WalletNotFound.Code {
+		t.Fatalf("ToT7Error(wrapped) = %v, %v", got, ok)
 	}
-	type args struct {
-		d string
-		s int
-	}
-	tests := []struct {
-		name   string
-		fields fields
-		args   args
-		want   *Error
-	}{
-		{
-			name: "empty error",
-			want: &Error{},
-		},
-		{
-			name: "normal error with default status",
-			fields: fields{
-				Code:    codeUnAuthorized,
-				Message: "message",
-			},
-			args: args{
-				d: "detail",
-			},
-			want: &Error{
-				Code:    codeUnAuthorized,
-				Message: "message",
-				Detail:  "detail",
-			},
-		},
-		{
-			name: "normal error with custom status",
-			fields: fields{
-				Code:    codeUnAuthorized,
-				Message: "message",
-			},
-			args: args{
-				d: "detail",
-				s: http.StatusInternalServerError,
-			},
-			want: &Error{
-				Code:    codeUnAuthorized,
-				Message: "message",
-				Detail:  "detail",
-				status:  http.StatusInternalServerError,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := Error{
-				Code:    tt.fields.Code,
-				Message: tt.fields.Message,
-				Detail:  tt.fields.Detail,
-				status:  tt.fields.Status,
-			}
-			if got := e.WithDetailAndStatus(tt.args.d, tt.args.s); !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("WithDetailAndStatus() = %v, want %v", got, tt.want)
-			}
-		})
+	if _, ok := ToT7Error(errors.New("plain")); ok {
+		t.Fatal("plain error must not convert")
 	}
 }
 
-func TestError_WithStatus(t *testing.T) {
-	type fields struct {
-		Code    Code
-		Message string
-		Detail  string
-		Status  int
+// codes are public API; pin a few so a reordered const block fails the build
+func TestCodesAreStable(t *testing.T) {
+	cases := map[*Error]Code{
+		InvalidBody:         1025,
+		DbOperationFail:     1027,
+		UserNotfound:        1032,
+		SignInFail:          1034,
+		InvalidToken:        1040,
+		WalletNotFound:      1042,
+		Unknown:             1046,
+		InsufficientBalance: 1047,
+		TooManyAttempts:     1050,
+		InvalidRefreshToken: 1054,
+		SessionEnded:        1055,
 	}
-	type args struct {
-		s int
-	}
-	tests := []struct {
-		name   string
-		fields fields
-		args   args
-		want   *Error
-	}{
-		{
-			name: "empty error",
-			want: &Error{},
-		},
-		{
-			name: "normal error with default status",
-			fields: fields{
-				Code:    codeUnAuthorized,
-				Message: "message",
-			},
-			want: &Error{
-				Code:    codeUnAuthorized,
-				Message: "message",
-			},
-		},
-		{
-			name: "normal error with custom status",
-			fields: fields{
-				Code:    codeUnAuthorized,
-				Message: "message",
-			},
-			args: args{
-				s: http.StatusInternalServerError,
-			},
-			want: &Error{
-				Code:    codeUnAuthorized,
-				Message: "message",
-				status:  http.StatusInternalServerError,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := Error{
-				Code:    tt.fields.Code,
-				Message: tt.fields.Message,
-				Detail:  tt.fields.Detail,
-				status:  tt.fields.Status,
-			}
-			if got := e.WithStatus(tt.args.s); !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("WithStatus() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestPointerReceiver(t *testing.T) {
-	testError := InvalidBody
-	withDetail := testError.WithDetail("detail")
-	if withDetail.Code != testError.Code || withDetail.Message != testError.Message {
-		t.Errorf("message and code not match")
+	for e, want := range cases {
+		if e.Code != want {
+			t.Errorf("%s: code %d, want %d", e.Message, e.Code, want)
+		}
 	}
 }

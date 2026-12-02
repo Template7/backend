@@ -2,33 +2,37 @@ package cache
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
+// incrWithWindow increments the counter and, on the first increment, sets its
+// expiry in the same atomic step, so a crash or a failed EXPIRE can't leave a
+// counter that never expires (a permanent lockout).
+var incrWithWindow = redis.NewScript(`
+local n = redis.call("INCR", KEYS[1])
+if n == 1 then
+  redis.call("PEXPIRE", KEYS[1], ARGV[1])
+end
+return n
+`)
+
+// decrIfPositive takes back one count without creating a key or going below zero.
+var decrIfPositive = redis.NewScript(`
+local n = tonumber(redis.call("GET", KEYS[1]) or "0")
+if n > 0 then
+  return redis.call("DECR", KEYS[1])
+end
+return 0
+`)
+
 func (c *client) IncrLoginFailures(ctx context.Context, key string, window time.Duration) (int64, error) {
-	k := loginFailuresKey(key)
-	n, err := c.core.Incr(ctx, k).Result()
-	if err != nil {
-		return 0, err
-	}
-	if n == 1 {
-		// first failure starts the window
-		if err := c.core.Expire(ctx, k, window).Err(); err != nil {
-			return n, err
-		}
-	}
-	return n, nil
+	return incrWithWindow.Run(ctx, c.core, []string{loginFailuresKey(key)}, window.Milliseconds()).Int64()
 }
 
-func (c *client) GetLoginFailures(ctx context.Context, key string) (int64, error) {
-	n, err := c.core.Get(ctx, loginFailuresKey(key)).Int64()
-	if errors.Is(err, redis.Nil) {
-		return 0, nil
-	}
-	return n, err
+func (c *client) DecrLoginFailures(ctx context.Context, key string) error {
+	return decrIfPositive.Run(ctx, c.core, []string{loginFailuresKey(key)}).Err()
 }
 
 func (c *client) ResetLoginFailures(ctx context.Context, key string) error {

@@ -7,51 +7,62 @@ import (
 	"github.com/Template7/backend/internal/t7Error"
 )
 
-// Login checks the credentials and returns a signed token.
+// Login checks the credentials, starts a session and returns its tokens.
 //
-// Failed attempts are counted per username and per client IP. Once either count
-// reaches its limit, logins are refused with TooManyAttempts until the window
-// ends, even with the right password. A successful login clears the username's
-// count. If the cache is unavailable, logins are not limited (fail open).
-func (s *service) Login(ctx context.Context, username string, password string, clientIp string) (string, error) {
+// Attempts are counted per username and per client IP. Each attempt is reserved
+// (counted) atomically before the password is checked, so parallel guesses can't
+// all slip in under the limit; the reservation is kept only if the password was
+// wrong. Once a count passes its limit, logins are refused with TooManyAttempts
+// until the window ends, even with the right password. A successful login clears
+// the username's count. If the cache is unavailable, logins are not limited
+// (fail open).
+func (s *service) Login(ctx context.Context, username string, password string, clientIp string) (Tokens, error) {
 	keys := s.failureKeys(username, clientIp)
-	if s.tooManyFailures(ctx, keys) {
-		return "", t7Error.TooManyAttempts
+	reserved, limited := s.reserveAttempt(ctx, keys)
+	if limited {
+		s.release(ctx, reserved)
+		return Tokens{}, t7Error.TooManyAttempts
 	}
 
-	token, err := s.checkCredentials(ctx, username, password)
+	tokens, err := s.checkCredentials(ctx, username, password)
 	if err != nil {
 		if t7Err, ok := t7Error.ToT7Error(err); ok && t7Err.Code == t7Error.SignInFail.Code {
-			s.countFailure(ctx, keys)
+			return Tokens{}, err // keep the reservation: it is the failure count
 		}
-		return "", err
+		s.release(ctx, reserved) // a server error is not the caller's failed attempt
+		return Tokens{}, err
 	}
 
-	if err := s.cache.ResetLoginFailures(ctx, keys.user); err != nil {
-		s.log.WithContext(ctx).WithError(err).Warn("fail to reset login failures")
+	if keys.user != "" {
+		if err := s.cache.ResetLoginFailures(ctx, keys.user); err != nil {
+			s.log.WithContext(ctx).WithError(err).Warn("fail to reset login failures")
+		}
 	}
-	return token, nil
+	if keys.ip != "" {
+		s.release(ctx, []string{keys.ip})
+	}
+	return tokens, nil
 }
 
-func (s *service) checkCredentials(ctx context.Context, username string, password string) (string, error) {
+func (s *service) checkCredentials(ctx context.Context, username string, password string) (Tokens, error) {
 	user, err := s.db.GetUser(ctx, username)
 	if db.IsNotFound(err) {
 		// same answer and similar timing as a wrong password, so usernames can't be probed
 		checkPasswordHash(password, dummyPasswordHash)
-		return "", t7Error.SignInFail
+		return Tokens{}, t7Error.SignInFail
 	}
 	if err != nil {
-		return "", t7Error.DbOperationFail.WithDetail(err.Error())
+		return Tokens{}, t7Error.DbOperationFail.WithDetail(err.Error())
 	}
 	if !checkPasswordHash(password, user.Password) {
-		return "", t7Error.SignInFail
+		return Tokens{}, t7Error.SignInFail
 	}
 
 	role, err := s.GetUserRole(ctx, user.Id)
 	if err != nil {
-		return "", err
+		return Tokens{}, err
 	}
-	return s.genUserToken(user.Id, role, user.Status)
+	return s.startSession(ctx, user.Id, role, user.Status)
 }
 
 type failureKeys struct {
@@ -67,28 +78,34 @@ func (s *service) failureKeys(username string, clientIp string) failureKeys {
 	return k
 }
 
-func (s *service) tooManyFailures(ctx context.Context, keys failureKeys) bool {
-	check := func(key string, limit int64) bool {
-		if key == "" {
-			return false
-		}
-		n, err := s.cache.GetLoginFailures(ctx, key)
-		if err != nil {
-			s.log.WithContext(ctx).WithError(err).Error("fail to read login failures, not limiting")
-			return false
-		}
-		return n >= limit
-	}
-	return check(keys.user, s.limits.perUser) || check(keys.ip, s.limits.perIp)
-}
-
-func (s *service) countFailure(ctx context.Context, keys failureKeys) {
-	for _, key := range []string{keys.user, keys.ip} {
-		if key == "" {
+// reserveAttempt counts one attempt on each key and reports whether any count
+// is now over its limit. It returns the keys it counted.
+func (s *service) reserveAttempt(ctx context.Context, keys failureKeys) (reserved []string, limited bool) {
+	for _, k := range []struct {
+		key   string
+		limit int64
+	}{{keys.user, s.limits.perUser}, {keys.ip, s.limits.perIp}} {
+		if k.key == "" {
 			continue
 		}
-		if _, err := s.cache.IncrLoginFailures(ctx, key, s.limits.window); err != nil {
-			s.log.WithContext(ctx).WithError(err).Error("fail to count login failure")
+		n, err := s.cache.IncrLoginFailures(ctx, k.key, s.limits.window)
+		if err != nil {
+			s.log.WithContext(ctx).WithError(err).Error("fail to count login attempt, not limiting")
+			continue
+		}
+		reserved = append(reserved, k.key)
+		if n > k.limit {
+			limited = true
+		}
+	}
+	return reserved, limited
+}
+
+// release takes back the attempts counted on keys.
+func (s *service) release(ctx context.Context, keys []string) {
+	for _, key := range keys {
+		if err := s.cache.DecrLoginFailures(ctx, key); err != nil {
+			s.log.WithContext(ctx).WithError(err).Warn("fail to release login attempt")
 		}
 	}
 }
