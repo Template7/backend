@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"github.com/Template7/backend/internal/auth"
-	"github.com/Template7/backend/internal/route/response"
 	"github.com/Template7/backend/internal/user"
 	"github.com/Template7/common/logger"
 	"github.com/gin-gonic/gin"
@@ -13,9 +12,7 @@ const (
 	UserId = "userId"
 	Role   = "role"
 	Status = "status"
-
-	// HeaderRequestId is kept for existing callers; prefer response.HeaderRequestId.
-	HeaderRequestId = response.HeaderRequestId
+	Claims = "claims"
 )
 
 type Controller struct {
@@ -36,6 +33,16 @@ func New(userSvc user.Service, authSvc auth.Auth, log *logger.Logger) *Controlle
 func CurrentUserId(c *gin.Context) (string, bool) {
 	id := c.GetString(UserId)
 	return id, id != ""
+}
+
+// CurrentClaims returns the claims of the token the request was authenticated with.
+func CurrentClaims(c *gin.Context) (*auth.UserTokenClaims, bool) {
+	v, ok := c.Get(Claims)
+	if !ok {
+		return nil, false
+	}
+	claims, ok := v.(*auth.UserTokenClaims)
+	return claims, ok
 }
 
 func currentRole(c *gin.Context) (string, bool) {

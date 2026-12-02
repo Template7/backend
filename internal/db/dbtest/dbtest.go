@@ -53,6 +53,10 @@ func New(t *testing.T) (db.Client, *gorm.DB) {
 		}
 	}
 
+	if err := db.Migrate(core); err != nil {
+		t.Fatal(err)
+	}
+
 	return db.New(core, log), core
 }
 

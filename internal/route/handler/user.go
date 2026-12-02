@@ -6,7 +6,6 @@ import (
 	"github.com/Template7/backend/internal/route/response"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/backend/internal/user"
-	"github.com/Template7/common/logger"
 	"github.com/Template7/common/models"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	v1 "github.com/Template7/protobuf/gen/proto/template7/wallet"
@@ -15,14 +14,10 @@ import (
 
 type UserController struct {
 	userService user.Service
-	log         *logger.Logger
 }
 
-func NewUserController(service user.Service, log *logger.Logger) *UserController {
-	return &UserController{
-		userService: service,
-		log:         log.WithService("userController"),
-	}
+func NewUserController(service user.Service) *UserController {
+	return &UserController{userService: service}
 }
 
 // currentUserId reads the authenticated user id; on failure the response is already written.
@@ -69,12 +64,14 @@ func (u *UserController) GetUserInfo(c *gin.Context) {
 // CreateUser
 // @Summary Create user
 // @Description Creates the user with a default wallet and returns a one-time activation code (valid 24h).
+// @Description The code is empty if it couldn't be stored; issue one with POST /admin/v1/users/{userId}/activation-code.
 // @Tags V1,User
 // @version 1.0
 // @Param request body types.HttpCreateUserReq true "Request"
 // @produce json
 // @Success 200 {object} types.HttpCreateUserResp "Response"
 // @failure 400 {object} types.HttpRespError
+// @failure 409 {object} types.HttpRespError "username taken"
 // @Security BearerAuth
 // @Router /admin/v1/user [post]
 func (u *UserController) CreateUser(c *gin.Context) {
@@ -96,6 +93,30 @@ func (u *UserController) CreateUser(c *gin.Context) {
 			UserId:         userId,
 			ActivationCode: actCode,
 		},
+	})
+}
+
+// ReissueActivationCode
+// @Summary Issue a new activation code
+// @Description Replaces the activation code of an account that is not activated yet (valid 24h).
+// @Tags V1,User
+// @version 1.0
+// @Param userId path string true "User ID"
+// @produce json
+// @Success 200 {object} types.HttpReissueActivationCodeResp "Response"
+// @failure 400 {object} types.HttpRespError "account already activated"
+// @failure 404 {object} types.HttpRespError "user not found"
+// @Security BearerAuth
+// @Router /admin/v1/users/{userId}/activation-code [post]
+func (u *UserController) ReissueActivationCode(c *gin.Context) {
+	code, err := u.userService.ReissueActivationCode(c.Request.Context(), c.Param("userId"))
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.JSON(c, types.HttpReissueActivationCodeResp{
+		HttpRespBase: response.Ok(c),
+		Data:         types.HttpReissueActivationCodeRespData{ActivationCode: code},
 	})
 }
 

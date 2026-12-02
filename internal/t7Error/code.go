@@ -2,33 +2,42 @@ package t7Error
 
 import "net/http"
 
+// Codes are part of the public API: never reorder or delete a line, replace a
+// retired code with _ so the ones after it keep their values, and add new codes
+// at the end.
 const (
-	codeUnAuthorized Code = iota + 1024
-	codeInvalidBody
-	codeDbConnectionFail
-	codeDbOperationFail
-	codeInvalidDocumentId
-	codeHttpOperationFail
-	codeHttpUnexpectedResponseCode
-	codeHashFail
+	_                   Code = iota + 1024 // retired: UnAuthorized
+	codeInvalidBody                        // 1025
+	_                                      // retired: DbConnectionFail
+	codeDbOperationFail                    // 1027
+	_                                      // retired: InvalidDocumentId
+	_                                      // retired: HttpOperationFail
+	_                                      // retired: HttpUnexpectedResponseCode
+	codeHashFail                           // 1031
 	codeUserNotfound
 	codeUserAlreadyExist
 	codeSignInFail
-	codeVerifyCodeExpired
+	_ // retired: VerifyCodeExpired
 	codeIncorrectVerifyCode
 	codeRedisOperationFail
 	codeTokenSignFail
 	codeTokenAssertionFail
 	codeInvalidToken
-	codeDecodeFail
+	_ // retired: DecodeFail
 	codeWalletNotFound
-	codePasswordIncorrect
+	_ // retired: PasswordIncorrect
 	codeUserHasNoRole
 	codeBlockedAccount
 	codeUnknown
 	codeInsufficientBalance
 	codeForbidden
 	codeAccountNotActivated
+	codeTooManyAttempts
+	codeReceiverWalletNotFound
+	codeIdempotencyKeyReused
+	codeNotReady
+	codeInvalidRefreshToken
+	codeSessionEnded
 )
 
 const (
@@ -36,7 +45,7 @@ const (
 	typeInvalidData
 	typeDb
 	typeRedis
-	typeNetwork
+	_ // retired: typeNetwork
 	typeOther
 )
 
@@ -62,56 +71,20 @@ var (
 		status:  http.StatusForbidden,
 	}
 
-	PasswordIncorrect = &Error{
-		Code:    codePasswordIncorrect,
-		Message: "password incorrect",
-		Type:    typeAuth,
-		status:  http.StatusUnauthorized,
-	}
-
-	UnAuthorized = &Error{
-		Code:    codeUnAuthorized,
-		Message: "token unauthorized",
-		Type:    typeAuth,
-		status:  http.StatusUnauthorized,
-	}
-
 	InvalidBody = &Error{
 		Code:    codeInvalidBody,
 		Message: "invalid body",
 		Type:    typeInvalidData,
+		status:  http.StatusBadRequest,
 	}
 
-	DbConnectionFail = &Error{
-		Code:    codeDbConnectionFail,
-		Message: "db connection fail",
-		Type:    typeDb,
-		status:  http.StatusInternalServerError,
-	}
 	DbOperationFail = &Error{
 		Code:    codeDbOperationFail,
 		Message: "db operation fail",
 		Type:    typeDb,
 		status:  http.StatusInternalServerError,
 	}
-	InvalidDocumentId = &Error{
-		Code:    codeInvalidDocumentId,
-		Message: "invalid document id",
-		Type:    typeInvalidData,
-	}
 
-	HttpOperationFail = &Error{
-		Code:    codeHttpOperationFail,
-		Message: "http operation fail",
-		Type:    typeNetwork,
-		status:  http.StatusBadGateway,
-	}
-	HttpUnexpectedResponseCode = &Error{
-		Code:    codeHttpUnexpectedResponseCode,
-		Message: "http unexpected response code",
-		Type:    typeInvalidData,
-		status:  http.StatusBadGateway,
-	}
 	HashFail = &Error{
 		Code:    codeHashFail,
 		Message: "Hash fail",
@@ -138,15 +111,11 @@ var (
 		status:  http.StatusUnauthorized,
 	}
 
-	VerifyCodeExpired = &Error{
-		Code:    codeVerifyCodeExpired,
-		Message: "verify code expired",
-		Type:    typeInvalidData,
-	}
 	IncorrectVerifyCode = &Error{
 		Code:    codeIncorrectVerifyCode,
 		Message: "incorrect verify code",
 		Type:    typeInvalidData,
+		status:  http.StatusBadRequest,
 	}
 
 	RedisOperationFail = &Error{
@@ -175,15 +144,15 @@ var (
 		status:  http.StatusUnauthorized,
 	}
 
-	DecodeFail = &Error{
-		Code:    codeDecodeFail,
-		Message: "decode fail",
-		Type:    typeInvalidData,
-	}
-
 	WalletNotFound = &Error{
 		Code:    codeWalletNotFound,
 		Message: "wallet not found",
+		Type:    typeDb,
+		status:  http.StatusNotFound,
+	}
+	ReceiverWalletNotFound = &Error{
+		Code:    codeReceiverWalletNotFound,
+		Message: "receiver wallet not found",
 		Type:    typeDb,
 		status:  http.StatusNotFound,
 	}
@@ -192,6 +161,14 @@ var (
 		Code:    codeInsufficientBalance,
 		Message: "insufficient balance",
 		Type:    typeInvalidData,
+		status:  http.StatusBadRequest,
+	}
+
+	IdempotencyKeyReused = &Error{
+		Code:    codeIdempotencyKeyReused,
+		Message: "idempotency key was already used for a different request",
+		Type:    typeInvalidData,
+		status:  http.StatusUnprocessableEntity,
 	}
 
 	Forbidden = &Error{
@@ -206,5 +183,35 @@ var (
 		Message: "account not activated",
 		Type:    typeAuth,
 		status:  http.StatusForbidden,
+	}
+
+	TooManyAttempts = &Error{
+		Code:    codeTooManyAttempts,
+		Message: "too many failed attempts, try again later",
+		Type:    typeAuth,
+		status:  http.StatusTooManyRequests,
+	}
+
+	InvalidRefreshToken = &Error{
+		Code:    codeInvalidRefreshToken,
+		Message: "invalid or expired refresh token",
+		Type:    typeAuth,
+		status:  http.StatusUnauthorized,
+	}
+
+	// SessionEnded: the access token is still valid but its session was logged
+	// out; returned by routes that check the session.
+	SessionEnded = &Error{
+		Code:    codeSessionEnded,
+		Message: "session ended, log in again",
+		Type:    typeAuth,
+		status:  http.StatusUnauthorized,
+	}
+
+	NotReady = &Error{
+		Code:    codeNotReady,
+		Message: "service not ready",
+		Type:    typeOther,
+		status:  http.StatusServiceUnavailable,
 	}
 )

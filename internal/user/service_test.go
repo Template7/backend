@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Template7/backend/internal/auth"
@@ -170,4 +171,92 @@ func TestGetInfoAndUpdate(t *testing.T) {
 		t.Fatalf("info = %+v, %v", info, err)
 	}
 	wantCode(t, f.svc.UpdateInfo(ctx, "nobody", models.UserInfo{Nickname: "x"}), t7Error.UserNotfound)
+}
+
+func TestCreateUser_PasswordOverBcryptLimitIsBadRequest(t *testing.T) {
+	f := setup(t)
+	req := newUserReq("alice")
+	req.Password = strings.Repeat("x", auth.MaxPasswordBytes+1)
+	_, _, err := f.svc.CreateUser(ctx, req)
+	wantCode(t, err, t7Error.InvalidBody)
+}
+
+func TestCreateUser_CacheDownStillCreatesThenReissue(t *testing.T) {
+	f := setup(t)
+	f.cache.Down = true
+	userId, code, err := f.svc.CreateUser(ctx, newUserReq("alice"))
+	if err != nil || userId == "" || code != "" {
+		t.Fatalf("create: id=%q code=%q err=%v; want an id, no code, no error", userId, code, err)
+	}
+
+	f.cache.Down = false
+	code, err = f.svc.ReissueActivationCode(ctx, userId)
+	if err != nil || code == "" {
+		t.Fatalf("reissue: %q, %v", code, err)
+	}
+	if err := f.svc.ActivateUser(ctx, userId, code); err != nil {
+		t.Fatal(err)
+	}
+	// activated accounts get no new code
+	_, err = f.svc.ReissueActivationCode(ctx, userId)
+	wantCode(t, err, t7Error.InvalidBody)
+}
+
+func TestReissueActivationCode_ReplacesOldCode(t *testing.T) {
+	f := setup(t)
+	userId, oldCode, err := f.svc.CreateUser(ctx, newUserReq("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newCode, err := f.svc.ReissueActivationCode(ctx, userId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, f.svc.ActivateUser(ctx, userId, oldCode), t7Error.IncorrectVerifyCode)
+	if err := f.svc.ActivateUser(ctx, userId, newCode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGetStatus_CachedAndClearedOnChange(t *testing.T) {
+	f := setup(t)
+	userId, code, err := f.svc.CreateUser(ctx, newUserReq("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := f.svc.GetStatus(ctx, userId); st != authV1.AccountStatus_initialized {
+		t.Fatalf("status = %v", st)
+	}
+
+	// a change made outside the service is served from cache...
+	f.core.Model(&models.User{}).Where("id = ?", userId).Update("status", authV1.AccountStatus_blocked)
+	if st, _ := f.svc.GetStatus(ctx, userId); st != authV1.AccountStatus_initialized {
+		t.Fatalf("want cached status, got %v", st)
+	}
+	f.core.Model(&models.User{}).Where("id = ?", userId).Update("status", authV1.AccountStatus_initialized)
+
+	// ...while a change made by the service is visible at once
+	if err := f.svc.ActivateUser(ctx, userId, code); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := f.svc.GetStatus(ctx, userId); st != authV1.AccountStatus_activated {
+		t.Fatalf("status after activation = %v", st)
+	}
+	if err := f.svc.DeleteUser(ctx, userId); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.svc.GetStatus(ctx, userId)
+	wantCode(t, err, t7Error.UserNotfound)
+}
+
+func TestGetStatus_CacheDownReadsDb(t *testing.T) {
+	f := setup(t)
+	userId, _, err := f.svc.CreateUser(ctx, newUserReq("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.cache.Down = true
+	if st, err := f.svc.GetStatus(ctx, userId); err != nil || st != authV1.AccountStatus_initialized {
+		t.Fatalf("status = %v, %v", st, err)
+	}
 }

@@ -11,7 +11,10 @@ definitions:
   types.HttpActivateUserReq:
     properties:
       activationCode:
+        maxLength: 64
         type: string
+    required:
+    - activationCode
     type: object
   types.HttpActivateUserResp:
     properties:
@@ -36,25 +39,32 @@ definitions:
     properties:
       email:
         example: example@email.com
+        maxLength: 128
         type: string
       nickname:
         example: nickname
+        maxLength: 64
         type: string
       password:
+        description: 8 to 72 bytes (bcrypt's limit; checked again in the service)
         example: password
+        maxLength: 72
+        minLength: 8
         type: string
       role:
         enum:
         - admin
-        - operator
         - user
         example: user
         type: string
       username:
         example: username
+        maxLength: 64
+        minLength: 3
         type: string
     required:
     - password
+    - role
     - username
     type: object
   types.HttpCreateUserResp:
@@ -74,6 +84,9 @@ definitions:
   types.HttpCreateUserRespData:
     properties:
       activationCode:
+        description: |-
+          ActivationCode is empty if it couldn't be stored; get one from
+          POST /admin/v1/users/{userId}/activation-code
         example: 0b25b3a8-2e85-452b-8d54-527f7e68a875
         type: string
       userId:
@@ -147,6 +160,11 @@ definitions:
       message:
         example: ok
         type: string
+      nextCursor:
+        description: NextCursor fetches the next page (?cursor=); empty on the last
+          page.
+        example: "1868470184529121280"
+        type: string
       requestId:
         example: b8974256-1f17-477f-8638-c7ebbac656d7
         type: string
@@ -186,6 +204,11 @@ definitions:
       message:
         example: ok
         type: string
+      nextCursor:
+        description: NextCursor fetches the next page (?cursor=); empty on the last
+          page.
+        example: "1868470184529121280"
+        type: string
       requestId:
         example: b8974256-1f17-477f-8638-c7ebbac656d7
         type: string
@@ -208,9 +231,11 @@ definitions:
     properties:
       password:
         example: password
+        maxLength: 72
         type: string
       username:
         example: username
+        maxLength: 64
         type: string
     required:
     - password
@@ -222,16 +247,65 @@ definitions:
         example: 3000
         type: integer
       data:
-        properties:
-          token:
-            example: 70596484-67d3-46bd-94bf-08f7c9fb7ac1
-            type: string
-        type: object
+        $ref: '#/definitions/types.HttpLoginRespData'
       message:
         example: ok
         type: string
       requestId:
         example: b8974256-1f17-477f-8638-c7ebbac656d7
+        type: string
+    type: object
+  types.HttpLoginRespData:
+    properties:
+      accessToken:
+        description: 'AccessToken goes in "Authorization: Bearer <accessToken>".'
+        example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        type: string
+      expiresIn:
+        description: 'ExpiresIn: seconds until the access token expires.'
+        example: 600
+        type: integer
+      refreshExpiresIn:
+        description: 'RefreshExpiresIn: seconds until the session ends if not refreshed.'
+        example: 604800
+        type: integer
+      refreshToken:
+        description: |-
+          RefreshToken gets a new pair from POST /api/v1/login/refresh. It can be used
+          once: each refresh returns a new one, and replaying an old one ends the session.
+        example: 6f1c2e0a-....-4b7d.Zm9vYmFy...
+        type: string
+      tokenType:
+        example: Bearer
+        type: string
+    type: object
+  types.HttpRefreshReq:
+    properties:
+      refreshToken:
+        example: 6f1c2e0a-....-4b7d.Zm9vYmFy...
+        maxLength: 200
+        type: string
+    required:
+    - refreshToken
+    type: object
+  types.HttpReissueActivationCodeResp:
+    properties:
+      code:
+        example: 3000
+        type: integer
+      data:
+        $ref: '#/definitions/types.HttpReissueActivationCodeRespData'
+      message:
+        example: ok
+        type: string
+      requestId:
+        example: b8974256-1f17-477f-8638-c7ebbac656d7
+        type: string
+    type: object
+  types.HttpReissueActivationCodeRespData:
+    properties:
+      activationCode:
+        example: 0b25b3a8-2e85-452b-8d54-527f7e68a875
         type: string
     type: object
   types.HttpRespBase:
@@ -261,23 +335,21 @@ definitions:
   types.HttpTransferMoneyReq:
     properties:
       amount:
-        example: 100
-        type: integer
+        example: "12.50"
+        type: string
       currency:
-        enum:
-        - usd
-        - ntd
-        - cny
-        - jpy
         example: usd
         type: string
       fromWalletId:
         example: 4eb4a439-af97-46e4-8a0c-6d568281c43a
+        maxLength: 36
         type: string
       note:
+        maxLength: 255
         type: string
       toWalletId:
         example: d53ce74f-5f74-4c78-b3ca-1e1d2f7fa43d
+        maxLength: 36
         type: string
     required:
     - amount
@@ -289,6 +361,7 @@ definitions:
     properties:
       nickname:
         example: nickname
+        maxLength: 64
         type: string
     required:
     - nickname
@@ -328,17 +401,13 @@ definitions:
   types.HttpWalletDepositReq:
     properties:
       amount:
-        example: 100
-        type: integer
+        example: "12.50"
+        type: string
       currency:
-        enum:
-        - usd
-        - ntd
-        - cny
-        - jpy
         example: usd
         type: string
       note:
+        maxLength: 255
         type: string
     required:
     - amount
@@ -347,17 +416,13 @@ definitions:
   types.HttpWalletWithdrawReq:
     properties:
       amount:
-        example: 100
-        type: integer
+        example: "12.50"
+        type: string
       currency:
-        enum:
-        - usd
-        - ntd
-        - cny
-        - jpy
         example: usd
         type: string
       note:
+        maxLength: 255
         type: string
     required:
     - amount
@@ -386,8 +451,9 @@ paths:
       - Hello
   /admin/v1/user:
     post:
-      description: Creates the user with a default wallet and returns a one-time activation
-        code (valid 24h).
+      description: |-
+        Creates the user with a default wallet and returns a one-time activation code (valid 24h).
+        The code is empty if it couldn't be stored; issue one with POST /admin/v1/users/{userId}/activation-code.
       parameters:
       - description: Request
         in: body
@@ -404,6 +470,10 @@ paths:
             $ref: '#/definitions/types.HttpCreateUserResp'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "409":
+          description: username taken
           schema:
             $ref: '#/definitions/types.HttpRespError'
       security:
@@ -468,6 +538,37 @@ paths:
       tags:
       - V1
       - User
+  /admin/v1/users/{userId}/activation-code:
+    post:
+      description: Replaces the activation code of an account that is not activated
+        yet (valid 24h).
+      parameters:
+      - description: User ID
+        in: path
+        name: userId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpReissueActivationCodeResp'
+        "400":
+          description: account already activated
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "404":
+          description: user not found
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Issue a new activation code
+      tags:
+      - V1
+      - User
   /api/v1/login/native:
     post:
       parameters:
@@ -492,7 +593,64 @@ paths:
           description: invalid user name or password
           schema:
             $ref: '#/definitions/types.HttpRespError'
+        "429":
+          description: too many failed attempts, try again later
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
       summary: Native login
+      tags:
+      - V1
+      - Login
+  /api/v1/login/refresh:
+    post:
+      description: |-
+        Exchanges a refresh token for a new access and refresh token. Each refresh token works once;
+        replaying an old one ends the session.
+      parameters:
+      - description: Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/types.HttpRefreshReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpLoginResp'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "401":
+          description: invalid, expired, reused or logged-out refresh token
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      summary: Refresh tokens
+      tags:
+      - V1
+      - Login
+  /api/v1/logout:
+    post:
+      description: |-
+        Ends the session of the token used for this request: its refresh token stops working at once,
+        and its access tokens are refused by money and admin routes at once and elsewhere when they expire.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpRespBase'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Log out
       tags:
       - V1
       - Login
@@ -505,6 +663,10 @@ paths:
         required: true
         schema:
           $ref: '#/definitions/types.HttpTransferMoneyReq'
+      - description: Carry out a repeated request only once (max 64 chars)
+        in: header
+        name: Idempotency-Key
+        type: string
       produces:
       - application/json
       responses:
@@ -517,7 +679,12 @@ paths:
           schema:
             $ref: '#/definitions/types.HttpRespError'
         "404":
-          description: source wallet not found or not owned by the caller
+          description: source wallet not found or not owned by the caller (code 1042),
+            or receiver wallet not found (code 1051)
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "422":
+          description: Idempotency-Key reused for a different request
           schema:
             $ref: '#/definitions/types.HttpRespError'
       security:
@@ -613,6 +780,8 @@ paths:
       - Wallet
   /api/v1/wallets/{walletId}/currencies/{currency}/history:
     get:
+      description: One page of the history in one currency, oldest first. Pass nextCursor
+        as ?cursor= for the next page.
       parameters:
       - description: Wallet ID
         in: path
@@ -622,13 +791,21 @@ paths:
       - description: Currency
         enum:
         - ntd
-        - cny
         - usd
         - jpy
+        - cny
         in: path
         name: currency
         required: true
         type: string
+      - description: nextCursor of the previous page
+        in: query
+        name: cursor
+        type: string
+      - description: page size, 1-200 (default 50)
+        in: query
+        name: limit
+        type: integer
       produces:
       - application/json
       responses:
@@ -655,6 +832,10 @@ paths:
         required: true
         schema:
           $ref: '#/definitions/types.HttpWalletDepositReq'
+      - description: Carry out a repeated request only once (max 64 chars)
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: Wallet ID
         in: path
         name: walletId
@@ -671,6 +852,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/types.HttpRespError'
+        "422":
+          description: Idempotency-Key reused for a different request
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
       security:
       - BearerAuth: []
       summary: Wallet deposit
@@ -679,12 +864,22 @@ paths:
       - Wallet
   /api/v1/wallets/{walletId}/history:
     get:
+      description: One page of the history, oldest first. Pass nextCursor as ?cursor=
+        for the next page.
       parameters:
       - description: Wallet ID
         in: path
         name: walletId
         required: true
         type: string
+      - description: nextCursor of the previous page
+        in: query
+        name: cursor
+        type: string
+      - description: page size, 1-200 (default 50)
+        in: query
+        name: limit
+        type: integer
       produces:
       - application/json
       responses:
@@ -711,6 +906,10 @@ paths:
         required: true
         schema:
           $ref: '#/definitions/types.HttpWalletWithdrawReq'
+      - description: Carry out a repeated request only once (max 64 chars)
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: Wallet ID
         in: path
         name: walletId
@@ -727,14 +926,47 @@ paths:
           description: invalid body or insufficient balance
           schema:
             $ref: '#/definitions/types.HttpRespError'
+        "422":
+          description: Idempotency-Key reused for a different request
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
       security:
       - BearerAuth: []
       summary: Wallet withdraw
       tags:
       - V1
       - Wallet
+  /healthz:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.HttpRespBase'
+      summary: Liveness
+      tags:
+      - Health
+  /readyz:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.HttpRespBase'
+        "503":
+          description: MySQL or Redis unreachable
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      summary: Readiness
+      tags:
+      - Health
 securityDefinitions:
   BearerAuth:
+    description: '"Bearer <token>" (a bare token is accepted too)'
     in: header
     name: Authorization
     type: apiKey

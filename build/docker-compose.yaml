@@ -4,15 +4,18 @@ services:
       context: ../
       dockerfile: ./build/Dockerfile
       args:
-        COMMIT_HASH: $(git rev-parse --short  HEAD)
-    #    image: allensyk/template7-backend:latest
-    image: allensyk/template7-backend:arm64
+        COMMIT_HASH: ${COMMIT_HASH:-unknown} # make image sets it from git
+    image: allensyk/template7-backend:${IMAGE_TAG:-latest}
     container_name: backend
-#    volumes:
-#      - type: bind
-#        source: ./config
-#        target: /backend/config
-
-    command: [ "sleep", "infinity" ]
-
-
+    ports:
+      - "8080:8080"
+    environment:
+      T7_AUTH_JWTSECRET: ${T7_AUTH_JWTSECRET:?set T7_AUTH_JWTSECRET (openssl rand -hex 32)}
+      T7_DB_SQL_PASSWORD: ${T7_DB_SQL_PASSWORD:-}
+      T7_CACHE_PASSWORD: ${T7_CACHE_PASSWORD:-}
+    # the image ships config/ from the repo; uncomment to use a local copy instead
+    # volumes:
+    #   - type: bind
+    #     source: ../config
+    #     target: /backend/config
+    #     read_only: true

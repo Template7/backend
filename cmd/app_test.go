@@ -29,6 +29,7 @@ type testApp struct {
 	t      *testing.T
 	router http.Handler
 	users  user.Service
+	cache  *cachetest.Memory
 }
 
 func newTestApp(t *testing.T) *testApp {
@@ -41,17 +42,19 @@ func newTestApp(t *testing.T) *testApp {
 	cfg.Auth.JwtSecret = "e2e-secret-0123456789abcdef0123456789"
 
 	client, core := dbtest.New(t)
-	authSvc := auth.New(client, core, log, cfg)
-	userSvc := user.New(authSvc, client, cachetest.New(), log)
+	mem := cachetest.New()
+	authSvc := auth.New(client, core, mem, nil, log, cfg)
+	userSvc := user.New(authSvc, client, mem, log)
 	walletSvc := wallet.New(client, log)
 
 	app := NewApp(
-		handler.NewAuthController(authSvc, log),
-		handler.NewUserController(userSvc, log),
-		handler.NewWalletController(walletSvc, log),
+		handler.NewAuthController(authSvc),
+		handler.NewUserController(userSvc),
+		handler.NewWalletController(walletSvc),
+		handler.NewHealthController(client, mem),
 		middleware.New(userSvc, authSvc, log),
-		cfg, log)
-	return &testApp{t: t, router: app.SetupRoutes(), users: userSvc}
+		authSvc, client, cfg, log)
+	return &testApp{t: t, router: app.SetupRoutes(), users: userSvc, cache: mem}
 }
 
 type resp struct {
@@ -93,9 +96,9 @@ func (a *testApp) login(username, password string) string {
 	a.t.Helper()
 	r := a.do(http.MethodPost, "/api/v1/login/native", "", map[string]string{"username": username, "password": password})
 	a.expect(r, http.StatusOK, 3000)
-	var d struct{ Token string }
+	var d struct{ AccessToken string }
 	_ = json.Unmarshal(r.Data, &d)
-	return d.Token
+	return d.AccessToken
 }
 
 // createUser creates (and optionally activates) a user through the admin API.
@@ -229,6 +232,22 @@ func TestEndToEnd(t *testing.T) {
 			http.StatusForbidden, code(t7Error.AccountNotActivated))
 	})
 
+	t.Run("repeated failed logins are locked out with 429", func(t *testing.T) {
+		// default limit: 5 failures per username
+		for i := 0; i < 5; i++ {
+			a.expect(a.do(http.MethodPost, "/api/v1/login/native", "", map[string]string{"username": "carol", "password": "wrong"}),
+				http.StatusUnauthorized, code(t7Error.SignInFail))
+		}
+		a.expect(a.do(http.MethodPost, "/api/v1/login/native", "", map[string]string{"username": "carol", "password": "pass-carol"}),
+			http.StatusTooManyRequests, code(t7Error.TooManyAttempts))
+	})
+
+	t.Run("user role may call every user route", func(t *testing.T) {
+		// policies are generated from the route table; spot-check a few
+		a.expect(a.do(http.MethodGet, "/api/v1/wallets/"+aliceWallet+"/currencies/usd/history", alice, nil), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodPut, "/api/v1/user/info", alice, map[string]string{"nickname": "Ali"}), http.StatusOK, 3000)
+	})
+
 	t.Run("deleted user's token stops working", func(t *testing.T) {
 		r := a.do(http.MethodGet, "/api/v1/user/info", bob, nil)
 		a.expect(r, http.StatusOK, 3000)
@@ -238,5 +257,180 @@ func TestEndToEnd(t *testing.T) {
 		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+info.UserId, admin, nil), http.StatusOK, 3000)
 		a.expect(a.do(http.MethodGet, "/api/v1/user/info", bob, nil), http.StatusUnauthorized, code(t7Error.InvalidToken))
 		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+info.UserId, admin, nil), http.StatusNotFound, code(t7Error.UserNotfound))
+	})
+}
+
+type loginData struct {
+	AccessToken, RefreshToken, TokenType string
+	ExpiresIn, RefreshExpiresIn          int64
+}
+
+func (a *testApp) loginTokens(username, password string) loginData {
+	a.t.Helper()
+	r := a.do(http.MethodPost, "/api/v1/login/native", "", map[string]string{"username": username, "password": password})
+	a.expect(r, http.StatusOK, 3000)
+	var d loginData
+	_ = json.Unmarshal(r.Data, &d)
+	return d
+}
+
+func (a *testApp) bootstrapAdmin() string {
+	a.t.Helper()
+	ctx := context.Background()
+	adminId, actCode, err := a.users.CreateUser(ctx, &userV1.CreateUserRequest{Username: "admin", Password: "pass-admin", Role: authV1.Role_admin})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	if err := a.users.ActivateUser(ctx, adminId, actCode); err != nil {
+		a.t.Fatal(err)
+	}
+	return a.login("admin", "pass-admin")
+}
+
+func (a *testApp) raw(method, path string, header map[string]string, body interface{}) *httptest.ResponseRecorder {
+	a.t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		_ = json.NewEncoder(&buf).Encode(body)
+	}
+	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	a.router.ServeHTTP(w, req)
+	return w
+}
+
+func TestEndToEnd_Refinements(t *testing.T) {
+	a := newTestApp(t)
+	admin := a.bootstrapAdmin()
+	a.createUser(admin, "alice", true)
+	a.createUser(admin, "bob", true)
+	alice := a.login("alice", "pass-alice")
+	aliceWallet, bobWallet := a.walletId(alice), a.walletId(a.login("bob", "pass-bob"))
+
+	t.Run("Bearer prefix is accepted", func(t *testing.T) {
+		a.expect(a.do(http.MethodGet, "/api/v1/user/info", "Bearer "+alice, nil), http.StatusOK, 3000)
+	})
+
+	t.Run("request id comes back as a header", func(t *testing.T) {
+		w := a.raw(http.MethodGet, "/api/v1/user/info", map[string]string{"Authorization": alice}, nil)
+		var body struct{ RequestId string }
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		if h := w.Header().Get("X-Request-Id"); h == "" || h != body.RequestId {
+			t.Fatalf("header %q, body %q", h, body.RequestId)
+		}
+	})
+
+	t.Run("health endpoints", func(t *testing.T) {
+		a.expect(a.do(http.MethodGet, "/healthz", "", nil), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodGet, "/readyz", "", nil), http.StatusOK, 3000)
+		a.cache.Down = true
+		a.expect(a.do(http.MethodGet, "/readyz", "", nil), http.StatusServiceUnavailable, code(t7Error.NotReady))
+		a.cache.Down = false
+		if w := a.raw(http.MethodGet, "/metrics", nil, nil); w.Code != http.StatusOK || !bytes.Contains(w.Body.Bytes(), []byte("http_request_duration_seconds")) {
+			t.Fatalf("metrics: %d", w.Code)
+		}
+	})
+
+	t.Run("operator role can't be created", func(t *testing.T) {
+		a.expect(a.do(http.MethodPost, "/admin/v1/user", admin, map[string]string{"username": "op", "password": "password1", "role": "operator"}),
+			http.StatusBadRequest, code(t7Error.InvalidBody))
+	})
+
+	t.Run("activation code can be reissued", func(t *testing.T) {
+		r := a.do(http.MethodPost, "/admin/v1/user", admin, map[string]string{"username": "carol", "password": "pass-carol", "role": "user"})
+		a.expect(r, http.StatusOK, 3000)
+		var d struct{ UserId string }
+		_ = json.Unmarshal(r.Data, &d)
+
+		r = a.do(http.MethodPost, "/admin/v1/users/"+d.UserId+"/activation-code", admin, nil)
+		a.expect(r, http.StatusOK, 3000)
+		var c struct{ ActivationCode string }
+		_ = json.Unmarshal(r.Data, &c)
+		a.expect(a.do(http.MethodPost, "/admin/v1/users/"+d.UserId+"/activate", admin, map[string]string{"activationCode": c.ActivationCode}), http.StatusOK, 3000)
+	})
+
+	t.Run("cents and idempotent retries", func(t *testing.T) {
+		key := map[string]string{"Authorization": alice, "Idempotency-Key": "dep-1"}
+		for i := 0; i < 2; i++ {
+			if w := a.raw(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", key, map[string]interface{}{"currency": "usd", "amount": "10.25"}); w.Code != http.StatusOK {
+				t.Fatalf("deposit %d: %d %s", i, w.Code, w.Body)
+			}
+		}
+		if got := a.usd(alice, aliceWallet); got != "10.25" {
+			t.Fatalf("usd = %s, want 10.25 (deposited once)", got)
+		}
+		if w := a.raw(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", key, map[string]interface{}{"currency": "usd", "amount": "1"}); w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("reused key: %d", w.Code)
+		}
+	})
+
+	t.Run("receiver not found has its own code", func(t *testing.T) {
+		a.expect(a.do(http.MethodPost, "/api/v1/transfer", alice, map[string]interface{}{
+			"fromWalletId": aliceWallet, "toWalletId": "nope", "currency": "usd", "amount": 1,
+		}), http.StatusNotFound, code(t7Error.ReceiverWalletNotFound))
+		a.expect(a.do(http.MethodPost, "/api/v1/transfer", alice, map[string]interface{}{
+			"fromWalletId": aliceWallet, "toWalletId": bobWallet, "currency": "usd", "amount": 1,
+		}), http.StatusOK, 3000)
+	})
+
+	t.Run("history pages", func(t *testing.T) {
+		r := a.do(http.MethodGet, "/api/v1/wallets/"+aliceWallet+"/history?limit=1", alice, nil)
+		a.expect(r, http.StatusOK, 3000)
+		var page struct{ NextCursor string }
+		w := a.raw(http.MethodGet, "/api/v1/wallets/"+aliceWallet+"/history?limit=1", map[string]string{"Authorization": alice}, nil)
+		_ = json.Unmarshal(w.Body.Bytes(), &page)
+		if page.NextCursor == "" {
+			t.Fatal("want a next cursor with 2 entries and limit 1")
+		}
+		w = a.raw(http.MethodGet, "/api/v1/wallets/"+aliceWallet+"/history?limit=1&cursor="+page.NextCursor, map[string]string{"Authorization": alice}, nil)
+		var last struct {
+			Data       []struct{ Direction string }
+			NextCursor string
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &last)
+		if len(last.Data) != 1 || last.Data[0].Direction != "transferOut" || last.NextCursor != "" {
+			t.Fatalf("last page = %s", w.Body)
+		}
+	})
+
+	t.Run("logout ends the session", func(t *testing.T) {
+		tk := a.loginTokens("alice", "pass-alice")
+		a.expect(a.do(http.MethodPost, "/api/v1/logout", "Bearer "+tk.AccessToken, nil), http.StatusOK, 3000)
+
+		// sensitive routes check the session at once
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", tk.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
+			http.StatusUnauthorized, code(t7Error.SessionEnded))
+		// reads only verify the token, so it works until it expires (10 min)
+		a.expect(a.do(http.MethodGet, "/api/v1/user/info", tk.AccessToken, nil), http.StatusOK, 3000)
+		// and the refresh token is dead
+		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken}),
+			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
+		// other sessions are unaffected
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", alice, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusOK, 3000)
+	})
+
+	t.Run("refresh rotates and detects replay", func(t *testing.T) {
+		tk := a.loginTokens("alice", "pass-alice")
+		if tk.TokenType != "Bearer" || tk.ExpiresIn != 600 || tk.RefreshExpiresIn != 7*24*3600 {
+			t.Fatalf("login data = %+v", tk)
+		}
+
+		r := a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken})
+		a.expect(r, http.StatusOK, 3000)
+		var next loginData
+		_ = json.Unmarshal(r.Data, &next)
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", next.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusOK, 3000)
+
+		// replaying the first refresh token ends the session for everyone holding it
+		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken}),
+			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
+		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": next.RefreshToken}),
+			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", next.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
+			http.StatusUnauthorized, code(t7Error.SessionEnded))
 	})
 }

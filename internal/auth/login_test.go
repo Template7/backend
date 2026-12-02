@@ -1,0 +1,306 @@
+package auth
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Template7/backend/internal/cache/cachetest"
+	"github.com/Template7/backend/internal/config"
+	"github.com/Template7/backend/internal/db/dbtest"
+	"github.com/Template7/backend/internal/t7Error"
+	"github.com/Template7/common/logger"
+	"github.com/Template7/common/models"
+	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
+	"gorm.io/gorm"
+)
+
+var ctx = context.Background()
+
+const (
+	maxPerUser = 3
+	maxPerIp   = 5
+)
+
+// newRealService builds the auth service on SQLite with real casbin, and a user
+// "alice" / "right-password" with the user role.
+func newRealService(t *testing.T) Auth {
+	s, _ := newRealServiceWithCache(t)
+	return s
+}
+
+func newRealServiceWithCore(t *testing.T) (Auth, *gorm.DB) {
+	s, _, core := newRealServiceAll(t)
+	return s, core
+}
+
+func newRealServiceWithCache(t *testing.T) (Auth, *cachetest.Memory) {
+	s, mem, _ := newRealServiceAll(t)
+	return s, mem
+}
+
+func newRealServiceAll(t *testing.T) (Auth, *cachetest.Memory, *gorm.DB) {
+	t.Helper()
+	client, core := dbtest.New(t)
+	mem := cachetest.New()
+
+	cfg := &config.Config{}
+	cfg.Auth.RbacModelPath = "../../config/rbac_model.conf"
+	cfg.Auth.JwtSecret = testSecret
+	cfg.Auth.Login.MaxFailuresPerUser = maxPerUser
+	cfg.Auth.Login.MaxFailuresPerIp = maxPerIp
+
+	s := New(client, core, mem, nil, logger.New("error", "console", "test"), cfg)
+
+	hash, err := HashPassword("right-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Create(&models.User{Id: "u-alice", Username: "alice", Password: hash, Status: authV1.AccountStatus_activated}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddUserRole(ctx, "u-alice", authV1.Role_user); err != nil {
+		t.Fatal(err)
+	}
+	return s, mem, core
+}
+
+func wantCode(t *testing.T, err error, want *t7Error.Error) {
+	t.Helper()
+	got, ok := t7Error.ToT7Error(err)
+	if !ok || got.Code != want.Code {
+		t.Fatalf("want %s, got %v", want.Message, err)
+	}
+}
+
+func TestLogin_Success(t *testing.T) {
+	s := newRealService(t)
+	tk, err := s.Login(ctx, "alice", "right-password", "10.0.0.1")
+	if err != nil || tk.AccessToken == "" || tk.RefreshToken == "" || tk.AccessExpiresIn != defaultAccessTokenTtl {
+		t.Fatalf("login: %+v, %v", tk, err)
+	}
+}
+
+func TestLogin_UsernameLockedAfterMaxFailures(t *testing.T) {
+	s := newRealService(t)
+
+	for i := 0; i < maxPerUser; i++ {
+		_, err := s.Login(ctx, "alice", "wrong", "10.0.0.1")
+		wantCode(t, err, t7Error.SignInFail)
+	}
+	// locked now, even with the right password and from another IP
+	_, err := s.Login(ctx, "alice", "right-password", "10.0.0.2")
+	wantCode(t, err, t7Error.TooManyAttempts)
+}
+
+func TestLogin_SuccessResetsUsernameCount(t *testing.T) {
+	s := newRealService(t)
+
+	for i := 0; i < maxPerUser-1; i++ {
+		_, _ = s.Login(ctx, "alice", "wrong", "10.0.0.1")
+	}
+	if _, err := s.Login(ctx, "alice", "right-password", "10.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxPerUser-1; i++ {
+		_, _ = s.Login(ctx, "alice", "wrong", "10.0.0.1")
+	}
+	if _, err := s.Login(ctx, "alice", "right-password", "10.0.0.1"); err != nil {
+		t.Fatalf("count should have been reset by the earlier success: %v", err)
+	}
+}
+
+func TestLogin_IpLockedAcrossUsernames(t *testing.T) {
+	s := newRealService(t)
+
+	// spraying many usernames from one IP; unknown users count too
+	for i := 0; i < maxPerIp; i++ {
+		_, err := s.Login(ctx, "nobody-"+string(rune('a'+i)), "x", "10.0.0.9")
+		wantCode(t, err, t7Error.SignInFail)
+	}
+	_, err := s.Login(ctx, "alice", "right-password", "10.0.0.9")
+	wantCode(t, err, t7Error.TooManyAttempts)
+
+	// other IPs are not affected
+	if _, err := s.Login(ctx, "alice", "right-password", "10.0.0.10"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncRolePolicies(t *testing.T) {
+	s := newRealService(t)
+	user := authV1.Role_user.String()
+
+	if err := s.SyncRolePolicies(ctx, authV1.Role_user, []Rule{
+		{Path: "/api/v1/a", Method: "GET"},
+		{Path: "/api/v1/items/:id", Method: "POST"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.CheckPermission(ctx, user, "/api/v1/a", "GET") || !s.CheckPermission(ctx, user, "/api/v1/items/42", "POST") {
+		t.Fatal("synced rules must be allowed")
+	}
+
+	// second sync: /a removed, /b added, unchanged rule kept; running it twice is harmless
+	for i := 0; i < 2; i++ {
+		if err := s.SyncRolePolicies(ctx, authV1.Role_user, []Rule{
+			{Path: "/api/v1/items/:id", Method: "POST"},
+			{Path: "/api/v1/b", Method: "GET"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.CheckPermission(ctx, user, "/api/v1/a", "GET") {
+		t.Fatal("stale rule must be removed")
+	}
+	if !s.CheckPermission(ctx, user, "/api/v1/b", "GET") || !s.CheckPermission(ctx, user, "/api/v1/items/42", "POST") {
+		t.Fatal("current rules must be allowed")
+	}
+	if s.CheckPermission(ctx, user, "/api/v1/items/42", "GET") {
+		t.Fatal("method must match")
+	}
+	if !s.CheckPermission(ctx, authV1.Role_admin.String(), "/anything", "DELETE") {
+		t.Fatal("admin passes every check")
+	}
+}
+
+func TestLogin_ParallelGuessesCantExceedLimit(t *testing.T) {
+	s := newRealService(t)
+
+	// many concurrent wrong guesses: at most maxPerUser may reach the password check
+	const tries = 20
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	checked := 0
+	for i := 0; i < tries; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := s.Login(ctx, "alice", "wrong", "10.0.0."+string(rune('a'+i)))
+			if e, ok := t7Error.ToT7Error(err); ok && e.Code == t7Error.SignInFail.Code {
+				mu.Lock()
+				checked++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if checked > maxPerUser {
+		t.Fatalf("%d guesses were checked, limit is %d", checked, maxPerUser)
+	}
+}
+
+func TestLogin_SuccessDoesNotCountAgainstIp(t *testing.T) {
+	s, mem := newRealServiceWithCache(t)
+	for i := 0; i < maxPerIp+2; i++ {
+		if _, err := s.Login(ctx, "alice", "right-password", "10.0.0.1"); err != nil {
+			t.Fatalf("login %d: %v", i, err)
+		}
+	}
+	if n := mem.LoginFailures("ip:10.0.0.1"); n != 0 {
+		t.Fatalf("ip count = %d after successful logins, want 0", n)
+	}
+}
+
+func login(t *testing.T, s Auth) (Tokens, *UserTokenClaims) {
+	t.Helper()
+	tk, err := s.Login(ctx, "alice", "right-password", "10.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := s.ParseToken(ctx, tk.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tk, claims
+}
+
+func TestRefresh_RotatesTokens(t *testing.T) {
+	s := newRealService(t)
+	first, _ := login(t, s)
+
+	second, err := s.Refresh(ctx, first.RefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.RefreshToken == first.RefreshToken || second.AccessToken == first.AccessToken {
+		t.Fatal("refresh must return new tokens")
+	}
+	claims, err := s.ParseToken(ctx, second.AccessToken)
+	if err != nil || claims.UserId != "u-alice" || claims.Role != authV1.Role_user.String() {
+		t.Fatalf("refreshed claims = %+v, %v", claims, err)
+	}
+	if err := s.CheckSession(ctx, claims); err != nil {
+		t.Fatalf("session must still be alive: %v", err)
+	}
+	if _, err := s.Refresh(ctx, second.RefreshToken); err != nil {
+		t.Fatalf("the newest refresh token must work: %v", err)
+	}
+}
+
+func TestRefresh_ReplayEndsSession(t *testing.T) {
+	s := newRealService(t)
+	first, claims := login(t, s)
+
+	second, err := s.Refresh(ctx, first.RefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// someone replays the old refresh token: refused, and the whole session ends
+	_, err = s.Refresh(ctx, first.RefreshToken)
+	wantCode(t, err, t7Error.InvalidRefreshToken)
+	_, err = s.Refresh(ctx, second.RefreshToken)
+	wantCode(t, err, t7Error.InvalidRefreshToken)
+	wantCode(t, s.CheckSession(ctx, claims), t7Error.SessionEnded)
+}
+
+func TestRefresh_Rejects(t *testing.T) {
+	s := newRealService(t)
+	tk, _ := login(t, s)
+	sid, _, _ := strings.Cut(tk.RefreshToken, ".")
+	for _, bad := range []string{"", "no-dot", sid + ".wrong-secret", "unknown-sid.secret"} {
+		_, err := s.Refresh(ctx, bad)
+		wantCode(t, err, t7Error.InvalidRefreshToken)
+	}
+}
+
+func TestRefresh_BlockedUserIsRefused(t *testing.T) {
+	s, core := newRealServiceWithCore(t)
+	tk, _ := login(t, s)
+	core.Model(&models.User{}).Where("id = ?", "u-alice").Update("status", authV1.AccountStatus_blocked)
+	_, err := s.Refresh(ctx, tk.RefreshToken)
+	wantCode(t, err, t7Error.InvalidRefreshToken)
+}
+
+func TestLogout_EndsSession(t *testing.T) {
+	s := newRealService(t)
+	tk, claims := login(t, s)
+	if err := s.Logout(ctx, claims); err != nil {
+		t.Fatal(err)
+	}
+	// the access token itself still verifies (no lookup) until it expires...
+	if _, err := s.ParseToken(ctx, tk.AccessToken); err != nil {
+		t.Fatalf("access token signature check must still pass: %v", err)
+	}
+	// ...but its session is gone: sensitive routes and refresh refuse it
+	wantCode(t, s.CheckSession(ctx, claims), t7Error.SessionEnded)
+	_, err := s.Refresh(ctx, tk.RefreshToken)
+	wantCode(t, err, t7Error.InvalidRefreshToken)
+}
+
+func TestLogin_NeedsSessionStore(t *testing.T) {
+	s, mem := newRealServiceWithCache(t)
+	mem.Down = true
+	_, err := s.Login(ctx, "alice", "right-password", "10.0.0.1")
+	wantCode(t, err, t7Error.RedisOperationFail)
+}
+
+func TestHashPassword_RejectsOverBcryptLimit(t *testing.T) {
+	if _, err := HashPassword(strings.Repeat("a", MaxPasswordBytes)); err != nil {
+		t.Fatalf("72 bytes must hash: %v", err)
+	}
+	if _, err := HashPassword(strings.Repeat("a", MaxPasswordBytes+1)); err != ErrPasswordTooLong {
+		t.Fatalf("73 bytes: got %v, want ErrPasswordTooLong", err)
+	}
+}

@@ -45,7 +45,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates the user with a default wallet and returns a one-time activation code (valid 24h).",
+                "description": "Creates the user with a default wallet and returns a one-time activation code (valid 24h).\nThe code is empty if it couldn't be stored; issue one with POST /admin/v1/users/{userId}/activation-code.",
                 "produces": [
                     "application/json"
                 ],
@@ -74,6 +74,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "username taken",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -170,6 +176,53 @@ const docTemplate = `{
                 }
             }
         },
+        "/admin/v1/users/{userId}/activation-code": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replaces the activation code of an account that is not activated yet (valid 24h).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "User"
+                ],
+                "summary": "Issue a new activation code",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "User ID",
+                        "name": "userId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpReissueActivationCodeResp"
+                        }
+                    },
+                    "400": {
+                        "description": "account already activated",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "404": {
+                        "description": "user not found",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/login/native": {
             "post": {
                 "produces": [
@@ -209,6 +262,88 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
+                    },
+                    "429": {
+                        "description": "too many failed attempts, try again later",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/login/refresh": {
+            "post": {
+                "description": "Exchanges a refresh token for a new access and refresh token. Each refresh token works once;\nreplaying an old one ends the session.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Login"
+                ],
+                "summary": "Refresh tokens",
+                "parameters": [
+                    {
+                        "description": "Request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRefreshReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpLoginResp"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "401": {
+                        "description": "invalid, expired, reused or logged-out refresh token",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/logout": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Ends the session of the token used for this request: its refresh token stops working at once,\nand its access tokens are refused by money and admin routes at once and elsewhere when they expire.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Login"
+                ],
+                "summary": "Log out",
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespBase"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
                     }
                 }
             }
@@ -237,6 +372,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/types.HttpTransferMoneyReq"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Carry out a repeated request only once (max 64 chars)",
+                        "name": "Idempotency-Key",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -253,7 +394,13 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "source wallet not found or not owned by the caller",
+                        "description": "source wallet not found or not owned by the caller (code 1042), or receiver wallet not found (code 1051)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "422": {
+                        "description": "Idempotency-Key reused for a different request",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -405,6 +552,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "One page of the history in one currency, oldest first. Pass nextCursor as ?cursor= for the next page.",
                 "produces": [
                     "application/json"
                 ],
@@ -424,15 +572,27 @@ const docTemplate = `{
                     {
                         "enum": [
                             "ntd",
-                            "cny",
                             "usd",
-                            "jpy"
+                            "jpy",
+                            "cny"
                         ],
                         "type": "string",
                         "description": "Currency",
                         "name": "currency",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "nextCursor of the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size, 1-200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -478,6 +638,12 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "Carry out a repeated request only once (max 64 chars)",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
                         "description": "Wallet ID",
                         "name": "walletId",
                         "in": "path",
@@ -496,6 +662,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
+                    },
+                    "422": {
+                        "description": "Idempotency-Key reused for a different request",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
                     }
                 }
             }
@@ -507,6 +679,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "One page of the history, oldest first. Pass nextCursor as ?cursor= for the next page.",
                 "produces": [
                     "application/json"
                 ],
@@ -522,6 +695,18 @@ const docTemplate = `{
                         "name": "walletId",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "nextCursor of the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size, 1-200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -567,6 +752,12 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "Carry out a repeated request only once (max 64 chars)",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
                         "description": "Wallet ID",
                         "name": "walletId",
                         "in": "path",
@@ -582,6 +773,56 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "invalid body or insufficient balance",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "422": {
+                        "description": "Idempotency-Key reused for a different request",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/healthz": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Health"
+                ],
+                "summary": "Liveness",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespBase"
+                        }
+                    }
+                }
+            }
+        },
+        "/readyz": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Health"
+                ],
+                "summary": "Readiness",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespBase"
+                        }
+                    },
+                    "503": {
+                        "description": "MySQL or Redis unreachable",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -606,9 +847,13 @@ const docTemplate = `{
         },
         "types.HttpActivateUserReq": {
             "type": "object",
+            "required": [
+                "activationCode"
+            ],
             "properties": {
                 "activationCode": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 64
                 }
             }
         },
@@ -644,32 +889,39 @@ const docTemplate = `{
             "type": "object",
             "required": [
                 "password",
+                "role",
                 "username"
             ],
             "properties": {
                 "email": {
                     "type": "string",
+                    "maxLength": 128,
                     "example": "example@email.com"
                 },
                 "nickname": {
                     "type": "string",
+                    "maxLength": 64,
                     "example": "nickname"
                 },
                 "password": {
+                    "description": "8 to 72 bytes (bcrypt's limit; checked again in the service)",
                     "type": "string",
+                    "maxLength": 72,
+                    "minLength": 8,
                     "example": "password"
                 },
                 "role": {
                     "type": "string",
                     "enum": [
                         "admin",
-                        "operator",
                         "user"
                     ],
                     "example": "user"
                 },
                 "username": {
                     "type": "string",
+                    "maxLength": 64,
+                    "minLength": 3,
                     "example": "username"
                 }
             }
@@ -698,6 +950,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "activationCode": {
+                    "description": "ActivationCode is empty if it couldn't be stored; get one from\nPOST /admin/v1/users/{userId}/activation-code",
                     "type": "string",
                     "example": "0b25b3a8-2e85-452b-8d54-527f7e68a875"
                 },
@@ -803,6 +1056,11 @@ const docTemplate = `{
                     "type": "string",
                     "example": "ok"
                 },
+                "nextCursor": {
+                    "description": "NextCursor fetches the next page (?cursor=); empty on the last page.",
+                    "type": "string",
+                    "example": "1868470184529121280"
+                },
                 "requestId": {
                     "type": "string",
                     "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
@@ -858,6 +1116,11 @@ const docTemplate = `{
                     "type": "string",
                     "example": "ok"
                 },
+                "nextCursor": {
+                    "description": "NextCursor fetches the next page (?cursor=); empty on the last page.",
+                    "type": "string",
+                    "example": "1868470184529121280"
+                },
                 "requestId": {
                     "type": "string",
                     "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
@@ -893,10 +1156,12 @@ const docTemplate = `{
             "properties": {
                 "password": {
                     "type": "string",
+                    "maxLength": 72,
                     "example": "password"
                 },
                 "username": {
                     "type": "string",
+                    "maxLength": 64,
                     "example": "username"
                 }
             }
@@ -909,13 +1174,7 @@ const docTemplate = `{
                     "example": 3000
                 },
                 "data": {
-                    "type": "object",
-                    "properties": {
-                        "token": {
-                            "type": "string",
-                            "example": "70596484-67d3-46bd-94bf-08f7c9fb7ac1"
-                        }
-                    }
+                    "$ref": "#/definitions/types.HttpLoginRespData"
                 },
                 "message": {
                     "type": "string",
@@ -924,6 +1183,77 @@ const docTemplate = `{
                 "requestId": {
                     "type": "string",
                     "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
+                }
+            }
+        },
+        "types.HttpLoginRespData": {
+            "type": "object",
+            "properties": {
+                "accessToken": {
+                    "description": "AccessToken goes in \"Authorization: Bearer \u003caccessToken\u003e\".",
+                    "type": "string",
+                    "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                },
+                "expiresIn": {
+                    "description": "ExpiresIn: seconds until the access token expires.",
+                    "type": "integer",
+                    "example": 600
+                },
+                "refreshExpiresIn": {
+                    "description": "RefreshExpiresIn: seconds until the session ends if not refreshed.",
+                    "type": "integer",
+                    "example": 604800
+                },
+                "refreshToken": {
+                    "description": "RefreshToken gets a new pair from POST /api/v1/login/refresh. It can be used\nonce: each refresh returns a new one, and replaying an old one ends the session.",
+                    "type": "string",
+                    "example": "6f1c2e0a-....-4b7d.Zm9vYmFy..."
+                },
+                "tokenType": {
+                    "type": "string",
+                    "example": "Bearer"
+                }
+            }
+        },
+        "types.HttpRefreshReq": {
+            "type": "object",
+            "required": [
+                "refreshToken"
+            ],
+            "properties": {
+                "refreshToken": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "example": "6f1c2e0a-....-4b7d.Zm9vYmFy..."
+                }
+            }
+        },
+        "types.HttpReissueActivationCodeResp": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer",
+                    "example": 3000
+                },
+                "data": {
+                    "$ref": "#/definitions/types.HttpReissueActivationCodeRespData"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "ok"
+                },
+                "requestId": {
+                    "type": "string",
+                    "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
+                }
+            }
+        },
+        "types.HttpReissueActivationCodeRespData": {
+            "type": "object",
+            "properties": {
+                "activationCode": {
+                    "type": "string",
+                    "example": "0b25b3a8-2e85-452b-8d54-527f7e68a875"
                 }
             }
         },
@@ -971,28 +1301,25 @@ const docTemplate = `{
             ],
             "properties": {
                 "amount": {
-                    "type": "integer",
-                    "example": 100
+                    "type": "string",
+                    "example": "12.50"
                 },
                 "currency": {
                     "type": "string",
-                    "enum": [
-                        "usd",
-                        "ntd",
-                        "cny",
-                        "jpy"
-                    ],
                     "example": "usd"
                 },
                 "fromWalletId": {
                     "type": "string",
+                    "maxLength": 36,
                     "example": "4eb4a439-af97-46e4-8a0c-6d568281c43a"
                 },
                 "note": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 255
                 },
                 "toWalletId": {
                     "type": "string",
+                    "maxLength": 36,
                     "example": "d53ce74f-5f74-4c78-b3ca-1e1d2f7fa43d"
                 }
             }
@@ -1005,6 +1332,7 @@ const docTemplate = `{
             "properties": {
                 "nickname": {
                     "type": "string",
+                    "maxLength": 64,
                     "example": "nickname"
                 }
             }
@@ -1062,21 +1390,16 @@ const docTemplate = `{
             ],
             "properties": {
                 "amount": {
-                    "type": "integer",
-                    "example": 100
+                    "type": "string",
+                    "example": "12.50"
                 },
                 "currency": {
                     "type": "string",
-                    "enum": [
-                        "usd",
-                        "ntd",
-                        "cny",
-                        "jpy"
-                    ],
                     "example": "usd"
                 },
                 "note": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 255
                 }
             }
         },
@@ -1088,27 +1411,23 @@ const docTemplate = `{
             ],
             "properties": {
                 "amount": {
-                    "type": "integer",
-                    "example": 100
+                    "type": "string",
+                    "example": "12.50"
                 },
                 "currency": {
                     "type": "string",
-                    "enum": [
-                        "usd",
-                        "ntd",
-                        "cny",
-                        "jpy"
-                    ],
                     "example": "usd"
                 },
                 "note": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 255
                 }
             }
         }
     },
     "securityDefinitions": {
         "BearerAuth": {
+            "description": "\"Bearer \u003ctoken\u003e\" (a bare token is accepted too)",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

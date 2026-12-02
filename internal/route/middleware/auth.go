@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"strings"
+
 	"github.com/Template7/backend/internal/route/response"
 	"github.com/Template7/backend/internal/t7Error"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
@@ -21,23 +23,24 @@ func (m *Controller) Permission(c *gin.Context) {
 	c.Next()
 }
 
-// AuthToken validates the bearer token and puts the user id, role and current
-// account status on the context.
+// AuthToken validates the bearer token and puts the user id, the current role,
+// the current account status and the token claims on the context.
 func (m *Controller) AuthToken(c *gin.Context) {
-	token := c.GetHeader("Authorization")
+	token := bearerToken(c.GetHeader("Authorization"))
 	if token == "" {
 		response.Error(c, t7Error.InvalidToken.WithDetail("empty token"))
 		return
 	}
-	claims, err := m.authSvc.ParseToken(c.Request.Context(), token)
+	ctx := c.Request.Context()
+	claims, err := m.authSvc.ParseToken(ctx, token)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
 
-	// account status can change after the token was issued (activated, blocked, deleted),
-	// so read the current value instead of trusting the claim
-	status, err := m.userSvc.GetStatus(c.Request.Context(), claims.UserId)
+	// status and role can change after the token was issued (activated, blocked,
+	// deleted, role changed), so read the current values instead of the claims
+	status, err := m.userSvc.GetStatus(ctx, claims.UserId)
 	if err != nil {
 		if t7Err, ok := t7Error.ToT7Error(err); ok && t7Err.Code == t7Error.UserNotfound.Code {
 			err = t7Error.InvalidToken.WithDetail("user not found")
@@ -49,11 +52,42 @@ func (m *Controller) AuthToken(c *gin.Context) {
 		response.Error(c, t7Error.BlockedAccount)
 		return
 	}
+	role, err := m.authSvc.GetUserRole(ctx, claims.UserId)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
 
 	c.Set(UserId, claims.UserId)
-	c.Set(Role, claims.Role)
+	c.Set(Role, role.String())
 	c.Set(Status, int(status))
+	c.Set(Claims, claims)
 	c.Next()
+}
+
+// ActiveSession refuses access tokens whose session was logged out. Use it after
+// AuthToken on sensitive routes (money, admin); other routes accept a valid access
+// token until it expires, without a Redis lookup.
+func (m *Controller) ActiveSession(c *gin.Context) {
+	claims, ok := CurrentClaims(c)
+	if !ok {
+		response.Error(c, t7Error.InvalidToken.WithDetail("no claims in context"))
+		return
+	}
+	if err := m.authSvc.CheckSession(c.Request.Context(), claims); err != nil {
+		response.Error(c, err)
+		return
+	}
+	c.Next()
+}
+
+// bearerToken accepts "Bearer <token>" (any case) as well as a bare token.
+func bearerToken(header string) string {
+	header = strings.TrimSpace(header)
+	if len(header) > 7 && strings.EqualFold(header[:7], "bearer ") {
+		return strings.TrimSpace(header[7:])
+	}
+	return header
 }
 
 // CheckAccountStatusActivated allows only activated accounts.
@@ -63,7 +97,9 @@ func (m *Controller) CheckAccountStatusActivated(c *gin.Context) {
 
 // CheckAccountStatusInitialized allows initialized and activated accounts.
 func (m *Controller) CheckAccountStatusInitialized(c *gin.Context) {
-	m.requireStatus(c, func(s int) bool { return s >= int(authV1.AccountStatus_initialized) })
+	m.requireStatus(c, func(s int) bool {
+		return s == int(authV1.AccountStatus_initialized) || s == int(authV1.AccountStatus_activated)
+	})
 }
 
 func (m *Controller) requireStatus(c *gin.Context, allowed func(int) bool) {

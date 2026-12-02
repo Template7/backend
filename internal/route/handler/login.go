@@ -3,21 +3,18 @@ package handler
 import (
 	"github.com/Template7/backend/api/types"
 	"github.com/Template7/backend/internal/auth"
+	"github.com/Template7/backend/internal/route/middleware"
 	"github.com/Template7/backend/internal/route/response"
-	"github.com/Template7/common/logger"
+	"github.com/Template7/backend/internal/t7Error"
 	"github.com/gin-gonic/gin"
 )
 
 type AuthController struct {
 	service auth.Auth
-	log     *logger.Logger
 }
 
-func NewAuthController(service auth.Auth, log *logger.Logger) *AuthController {
-	return &AuthController{
-		service: service,
-		log:     log.WithService("authController"),
-	}
+func NewAuthController(service auth.Auth) *AuthController {
+	return &AuthController{service: service}
 }
 
 // NativeLogin
@@ -29,6 +26,7 @@ func NewAuthController(service auth.Auth, log *logger.Logger) *AuthController {
 // @Success 200 {object} types.HttpLoginResp "Response"
 // @failure 400 {object} types.HttpRespError
 // @failure 401 {object} types.HttpRespError "invalid user name or password"
+// @failure 429 {object} types.HttpRespError "too many failed attempts, try again later"
 // @Router /api/v1/login/native [post]
 func (a *AuthController) NativeLogin(c *gin.Context) {
 	var req types.HttpLoginReq
@@ -37,13 +35,75 @@ func (a *AuthController) NativeLogin(c *gin.Context) {
 		return
 	}
 
-	token, err := a.service.Login(c.Request.Context(), req.Username, req.Password)
+	tokens, err := a.service.Login(c.Request.Context(), req.Username, req.Password, c.ClientIP())
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
+	writeTokens(c, tokens)
+}
 
-	resp := types.HttpLoginResp{HttpRespBase: response.Ok(c)}
-	resp.Data.Token = token
-	response.JSON(c, resp)
+// Refresh
+// @Summary Refresh tokens
+// @Description Exchanges a refresh token for a new access and refresh token. Each refresh token works once;
+// @Description replaying an old one ends the session.
+// @Tags V1,Login
+// @version 1.0
+// @Param request body types.HttpRefreshReq true "Request"
+// @produce json
+// @Success 200 {object} types.HttpLoginResp "Response"
+// @failure 400 {object} types.HttpRespError
+// @failure 401 {object} types.HttpRespError "invalid, expired, reused or logged-out refresh token"
+// @Router /api/v1/login/refresh [post]
+func (a *AuthController) Refresh(c *gin.Context) {
+	var req types.HttpRefreshReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	tokens, err := a.service.Refresh(c.Request.Context(), req.RefreshToken)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	writeTokens(c, tokens)
+}
+
+func writeTokens(c *gin.Context, t auth.Tokens) {
+	// tokens must not end up in shared or browser caches
+	c.Header("Cache-Control", "no-store")
+	response.JSON(c, types.HttpLoginResp{
+		HttpRespBase: response.Ok(c),
+		Data: types.HttpLoginRespData{
+			AccessToken:      t.AccessToken,
+			TokenType:        "Bearer",
+			ExpiresIn:        int64(t.AccessExpiresIn.Seconds()),
+			RefreshToken:     t.RefreshToken,
+			RefreshExpiresIn: int64(t.RefreshExpiresIn.Seconds()),
+		},
+	})
+}
+
+// Logout
+// @Summary Log out
+// @Description Ends the session of the token used for this request: its refresh token stops working at once,
+// @Description and its access tokens are refused by money and admin routes at once and elsewhere when they expire.
+// @Tags V1,Login
+// @version 1.0
+// @produce json
+// @Success 200 {object} types.HttpRespBase "Response"
+// @failure 401 {object} types.HttpRespError
+// @Security BearerAuth
+// @Router /api/v1/logout [post]
+func (a *AuthController) Logout(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, t7Error.InvalidToken.WithDetail("no claims in context"))
+		return
+	}
+	if err := a.service.Logout(c.Request.Context(), claims); err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.JSON(c, response.Ok(c))
 }

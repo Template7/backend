@@ -1,1 +1,4 @@
 resource/readme
+bin/
+.git/
+.idea/
