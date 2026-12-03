@@ -13,7 +13,8 @@ RUN CGO_ENABLED=0 go build -ldflags="-X 'github.com/Template7/backend/internal.C
 
 FROM alpine:3.22
 
-RUN addgroup -S app && adduser -S -G app app
+# fixed numeric ids, so Kubernetes can verify runAsNonRoot
+RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
 WORKDIR /backend
 
 COPY --from=builder /out/backend ./backend
@@ -22,6 +23,6 @@ COPY --from=builder /out/backend ./backend
 # T7_CACHE_PASSWORD as env vars. Mount over /backend/config to replace the defaults.
 COPY config ./config
 
-USER app
+USER 10001:10001
 EXPOSE 8080 9090
 ENTRYPOINT ["./backend"]

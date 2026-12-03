@@ -26,7 +26,7 @@ type Config struct {
 		// X-Forwarded-For header is believed. Empty: use the connection's address.
 		TrustedProxies []string
 		// NodeId (0-1023) makes this instance's snowflake ids unique; give every
-		// replica its own. -1: derive it from the hostname's StatefulSet ordinal.
+		// replica its own. -1: lease a free one from Redis (see idgen.Lease).
 		NodeId int
 		// MaxBodyBytes caps request bodies (default 1 MiB).
 		MaxBodyBytes int64
