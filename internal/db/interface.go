@@ -53,6 +53,7 @@ type Client interface {
 	HistoryRepo
 	IdempotencyRepo
 	AuditRepo
+	DepositRequestRepo
 
 	// Transaction runs fn in one DB transaction. The Client passed to fn uses that
 	// transaction; returning an error from fn rolls everything back.
@@ -73,8 +74,9 @@ type UserRepo interface {
 	ListUsers(ctx context.Context, afterId string, limit int) ([]models.User, error)
 	// HasUserWithRole reports whether the stored RBAC rules give anyone role.
 	HasUserWithRole(ctx context.Context, role string) (bool, error)
-	// DeleteUser removes the user with its wallets and balances; history is kept.
-	// It returns ErrWalletNotEmpty, deleting nothing, if any balance isn't zero.
+	// DeleteUser removes the user with its wallets and balances, and cancels the
+	// user's pending deposit requests; history is kept. It returns
+	// ErrWalletNotEmpty, deleting nothing, if any balance isn't zero.
 	DeleteUser(ctx context.Context, userId string) error
 }
 
@@ -121,4 +123,24 @@ type AuditFilter struct {
 type AuditRepo interface {
 	CreateAuditLog(ctx context.Context, data models.AuditLog) error
 	ListAuditLog(ctx context.Context, f AuditFilter) ([]models.AuditLog, error)
+}
+
+// DepositRequestFilter selects one page of deposit requests, newest first.
+type DepositRequestFilter struct {
+	UserId   string // empty: any
+	Status   string // empty: any
+	BeforeId int64  // requests older than this id (0: from the newest)
+	Limit    int    // must be > 0
+}
+
+type DepositRequestRepo interface {
+	CreateDepositRequest(ctx context.Context, data models.DepositRequest) error
+	// LockDepositRequest reads the request and locks it until the transaction
+	// ends. Use inside Transaction.
+	LockDepositRequest(ctx context.Context, id int64) (models.DepositRequest, error)
+	// FinishDepositRequest stores the review of a pending request (status,
+	// reviewer, note, time, history id); ErrNotFound if it isn't pending.
+	FinishDepositRequest(ctx context.Context, data models.DepositRequest) error
+	ListDepositRequests(ctx context.Context, f DepositRequestFilter) ([]models.DepositRequest, error)
+	CountPendingDepositRequests(ctx context.Context, userId string) (int64, error)
 }

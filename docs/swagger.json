@@ -88,6 +88,165 @@
                 }
             }
         },
+        "/admin/v1/deposit-requests": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Use ?status=pending for the requests waiting for review.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Admin"
+                ],
+                "summary": "List deposit requests (admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "pending, approved, rejected or cancelled",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "only this user's requests",
+                        "name": "userId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "nextCursor of the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size, 1-200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "newest first",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpDepositRequestListResp"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/deposit-requests/{requestId}/approve": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Adds the money to the wallet now, with a history entry and an audit entry.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Admin"
+                ],
+                "summary": "Approve a deposit request (admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Deposit request ID",
+                        "name": "requestId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "status approved",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpDepositRequestResp"
+                        }
+                    },
+                    "400": {
+                        "description": "the balance would pass its maximum (code 1063)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "404": {
+                        "description": "request not found (code 1066), or its wallet no longer exists",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "already approved, rejected or cancelled (code 1067)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/deposit-requests/{requestId}/reject": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Admin"
+                ],
+                "summary": "Reject a deposit request (admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Deposit request ID",
+                        "name": "requestId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason, shown to the user",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRejectDepositRequestReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "status rejected",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpDepositRequestResp"
+                        }
+                    },
+                    "404": {
+                        "description": "request not found (code 1066)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "already approved, rejected or cancelled (code 1067)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/v1/user": {
             "post": {
                 "security": [
@@ -442,6 +601,98 @@
                     },
                     "422": {
                         "description": "Idempotency-Key reused for a different request",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/deposit-requests": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Wallet"
+                ],
+                "summary": "List your deposit requests",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "pending, approved, rejected or cancelled",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "nextCursor of the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size, 1-200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "newest first",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpDepositRequestListResp"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/deposit-requests/{requestId}/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Only while it is pending.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Wallet"
+                ],
+                "summary": "Cancel a deposit request",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Deposit request ID",
+                        "name": "requestId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "status cancelled",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpDepositRequestResp"
+                        }
+                    },
+                    "404": {
+                        "description": "not found or not yours (code 1066)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "already approved, rejected or cancelled (code 1067)",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -912,6 +1163,68 @@
                 }
             }
         },
+        "/api/v1/wallets/{walletId}/deposit-requests": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Asks for money to be added to one of your wallets. Nothing moves until the admin approves it; then it shows in the wallet history.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Wallet"
+                ],
+                "summary": "Request a deposit",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Wallet ID",
+                        "name": "walletId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpDepositRequestReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "the request, status pending",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpDepositRequestResp"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "404": {
+                        "description": "wallet not found or not yours",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "too many requests waiting for approval (code 1065)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/wallets/{walletId}/history": {
             "get": {
                 "security": [
@@ -1164,7 +1477,7 @@
             "type": "object",
             "properties": {
                 "action": {
-                    "description": "Action: user.create, user.delete, user.status, user.activate,\nuser.activationCode or wallet.deposit",
+                    "description": "Action: user.create, user.delete, user.status, user.activate,\nuser.activationCode, wallet.deposit or deposit.reject",
                     "type": "string",
                     "example": "user.status"
                 },
@@ -1185,7 +1498,7 @@
                     "example": 1235
                 },
                 "targetId": {
-                    "description": "TargetId is a user id, or a wallet id for wallet.deposit",
+                    "description": "TargetId is a user id, or a wallet id for wallet.deposit and deposit.reject",
                     "type": "string",
                     "example": "f47ac10b-58cc-0372-8567-0e02b2c3d479"
                 }
@@ -1303,6 +1616,135 @@
                 "userId": {
                     "type": "string",
                     "example": "f47ac10b-58cc-0372-8567-0e02b2c3d479"
+                }
+            }
+        },
+        "types.HttpDepositRequest": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "12.5"
+                },
+                "createdAt": {
+                    "description": "unix ms",
+                    "type": "integer",
+                    "example": 1764682120000
+                },
+                "currency": {
+                    "type": "string",
+                    "example": "usd"
+                },
+                "depositHistoryId": {
+                    "description": "DepositHistoryId is the wallet history entry of an approved deposit",
+                    "type": "string",
+                    "example": "1868470184529121290"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "1868470184529121281"
+                },
+                "note": {
+                    "type": "string",
+                    "example": "bank transfer ref 8812"
+                },
+                "reviewNote": {
+                    "description": "ReviewNote is the reason given for a rejection",
+                    "type": "string",
+                    "example": "no matching bank transfer"
+                },
+                "reviewedAt": {
+                    "description": "unix ms",
+                    "type": "integer",
+                    "example": 1764682120000
+                },
+                "reviewedBy": {
+                    "description": "ReviewedBy is the admin who approved or rejected it",
+                    "type": "string",
+                    "example": "0190a000-0000-7000-8000-0000000ad818"
+                },
+                "status": {
+                    "description": "Status: pending, approved, rejected or cancelled",
+                    "type": "string",
+                    "example": "pending"
+                },
+                "userId": {
+                    "type": "string",
+                    "example": "f47ac10b-58cc-0372-8567-0e02b2c3d479"
+                },
+                "walletId": {
+                    "type": "string",
+                    "example": "4eb4a439-af97-46e4-8a0c-6d568281c43a"
+                }
+            }
+        },
+        "types.HttpDepositRequestListResp": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer",
+                    "example": 3000
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.HttpDepositRequest"
+                    }
+                },
+                "message": {
+                    "type": "string",
+                    "example": "ok"
+                },
+                "nextCursor": {
+                    "description": "NextCursor fetches the next (older) page (?cursor=); empty on the last page.",
+                    "type": "string",
+                    "example": "1868470184529121280"
+                },
+                "requestId": {
+                    "type": "string",
+                    "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
+                }
+            }
+        },
+        "types.HttpDepositRequestReq": {
+            "type": "object",
+            "required": [
+                "amount",
+                "currency"
+            ],
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "12.50"
+                },
+                "currency": {
+                    "type": "string",
+                    "example": "usd"
+                },
+                "note": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "example": "bank transfer ref 8812"
+                }
+            }
+        },
+        "types.HttpDepositRequestResp": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer",
+                    "example": 3000
+                },
+                "data": {
+                    "$ref": "#/definitions/types.HttpDepositRequest"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "ok"
+                },
+                "requestId": {
+                    "type": "string",
+                    "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
                 }
             }
         },
@@ -1657,6 +2099,16 @@
                 "activationCode": {
                     "type": "string",
                     "example": "0b25b3a8-2e85-452b-8d54-527f7e68a875"
+                }
+            }
+        },
+        "types.HttpRejectDepositRequestReq": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "example": "no matching bank transfer"
                 }
             }
         },

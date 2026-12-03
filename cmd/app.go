@@ -97,8 +97,13 @@ func (a *App) SetupRoutes() *gin.Engine {
 	wallet := apiV1.Group("/wallets/:walletId")
 	wallet.GET("", m.CheckAccountStatusInitialized, a.walletController.GetWallet)
 	wallet.POST("/withdraw", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.Withdraw)
+	wallet.POST("/deposit-requests", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.RequestDeposit)
 	wallet.GET("/history", m.CheckAccountStatusActivated, a.walletController.GetWalletBalanceHistory)
 	wallet.GET("/currencies/:currency/history", m.CheckAccountStatusActivated, a.walletController.GetWalletBalanceHistoryByCurrency)
+
+	// deposit requests: users ask, the admin approves or rejects
+	apiV1.GET("/deposit-requests", m.CheckAccountStatusActivated, a.walletController.ListMyDepositRequests)
+	apiV1.POST("/deposit-requests/:requestId/cancel", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.CancelDepositRequest)
 
 	// transfer
 	transfer := apiV1.Group("/transfer", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit)
@@ -112,8 +117,11 @@ func (a *App) SetupRoutes() *gin.Engine {
 	adminV1.PUT("/users/:userId/status", a.userController.SetUserStatus)
 	adminV1.POST("/users/:userId/activate", a.userController.ActivateUser)
 	adminV1.POST("/users/:userId/activation-code", a.userController.ReissueActivationCode)
-	// money enters the system only through admins (or a payment integration later)
+	// money enters the system only through the admin: directly, or by approving a request
 	adminV1.POST("/wallets/:walletId/deposit", moneyLimit, a.walletController.Deposit)
+	adminV1.GET("/deposit-requests", a.walletController.ListDepositRequests)
+	adminV1.POST("/deposit-requests/:requestId/approve", moneyLimit, a.walletController.ApproveDepositRequest)
+	adminV1.POST("/deposit-requests/:requestId/reject", a.walletController.RejectDepositRequest)
 	adminV1.GET("/audit-log", a.auditController.ListAuditLog)
 
 	if a.config.Env == "dev" {

@@ -307,3 +307,22 @@ func TestListUsers_PagesInCreationOrder(t *testing.T) {
 		t.Fatalf("second page = %v, %v", rest, err)
 	}
 }
+
+func TestDeleteUser_CancelsPendingDepositRequests(t *testing.T) {
+	c, core := dbtest.New(t)
+	u, w := dbtest.SeedUser(t, core, "u", 0)
+	for i, st := range []string{models.DepositPending, models.DepositRejected} {
+		if err := c.CreateDepositRequest(ctx, models.DepositRequest{
+			Id: int64(i + 1), UserId: u, WalletId: w, Currency: "usd", Amount: decimal.NewFromInt(1), Status: st,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.DeleteUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := c.ListDepositRequests(ctx, db.DepositRequestFilter{UserId: u, Limit: 10})
+	if len(rows) != 2 || rows[0].Status != models.DepositRejected || rows[1].Status != models.DepositCancelled || rows[1].ReviewedAt == nil {
+		t.Fatalf("requests after delete = %+v", rows)
+	}
+}

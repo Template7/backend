@@ -47,6 +47,9 @@ const (
 	_ // retired: LastAdmin
 	codeBalanceLimitExceeded
 	codeReceiverNotActive
+	codeTooManyPendingDeposits
+	codeDepositRequestNotFound
+	codeDepositRequestNotPending
 )
 
 var (
@@ -230,6 +233,24 @@ var (
 	ReceiverNotActive = &Error{
 		Code:    codeReceiverNotActive,
 		Message: "the receiver's account can't receive money (blocked or not activated)",
+		status:  http.StatusConflict,
+	}
+
+	TooManyPendingDeposits = &Error{
+		Code:    codeTooManyPendingDeposits,
+		Message: "too many deposit requests waiting for approval",
+		status:  http.StatusConflict,
+	}
+
+	DepositRequestNotFound = &Error{
+		Code:    codeDepositRequestNotFound,
+		Message: "deposit request not found",
+		status:  http.StatusNotFound,
+	}
+
+	DepositRequestNotPending = &Error{
+		Code:    codeDepositRequestNotPending,
+		Message: "the deposit request was already approved, rejected or cancelled",
 		status:  http.StatusConflict,
 	}
 

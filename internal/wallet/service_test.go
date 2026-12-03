@@ -433,3 +433,174 @@ func TestDeposit_IsAudited(t *testing.T) {
 		t.Fatalf("audit log = %+v", rows)
 	}
 }
+
+const theAdmin = "0190a000-0000-7000-8000-0000000ad818"
+
+func ask(user, wallet, amount string) MoneyRequest {
+	return MoneyRequest{UserId: user, WalletId: wallet, Currency: v1.Currency_usd, Amount: amount, Note: "ref 1"}
+}
+
+func TestDepositRequest_ApproveAddsMoneyOnce(t *testing.T) {
+	f := setup(t)
+	r, err := f.s.RequestDeposit(ctx, ask(f.bob, f.bobW, "20.5"))
+	if err != nil || r.Status != "pending" || r.Id == 0 {
+		t.Fatalf("request = %+v, %v", r, err)
+	}
+	if got := usd(t, f.core, f.bobW); !got.Equal(decimal.NewFromInt(5)) {
+		t.Fatalf("balance moved before approval: %s", got)
+	}
+
+	id := strconv.FormatInt(r.Id, 10)
+	done, err := f.s.ApproveDepositRequest(ctx, theAdmin, id)
+	if err != nil || done.Status != "approved" || *done.ReviewedBy != theAdmin || done.DepositHistoryId == nil || done.ReviewedAt == nil {
+		t.Fatalf("approve = %+v, %v", done, err)
+	}
+	if got := usd(t, f.core, f.bobW); !got.Equal(decimal.RequireFromString("25.5")) {
+		t.Fatalf("balance = %s, want 25.5", got)
+	}
+	h := history(t, f.s, f.bob, f.bobW)
+	if len(h) != 1 || h[0].Id != uint64(*done.DepositHistoryId) || h[0].Note != "ref 1" {
+		t.Fatalf("history = %+v", h)
+	}
+
+	// a request changes once: approving again, rejecting or cancelling is refused
+	_, err = f.s.ApproveDepositRequest(ctx, theAdmin, id)
+	wantCode(t, err, t7Error.DepositRequestNotPending)
+	_, err = f.s.RejectDepositRequest(ctx, theAdmin, id, "")
+	wantCode(t, err, t7Error.DepositRequestNotPending)
+	_, err = f.s.CancelDepositRequest(ctx, f.bob, id)
+	wantCode(t, err, t7Error.DepositRequestNotPending)
+	if got := usd(t, f.core, f.bobW); !got.Equal(decimal.RequireFromString("25.5")) {
+		t.Fatalf("balance = %s after repeats", got)
+	}
+
+	var audits []struct{ Action, ActorId, RequestId string }
+	f.core.Raw(`SELECT action, actor_id, detail->>'depositRequestId' AS request_id FROM audit_log`).Scan(&audits)
+	if len(audits) != 1 || audits[0].Action != "wallet.deposit" || audits[0].ActorId != theAdmin || audits[0].RequestId != id {
+		t.Fatalf("audit = %+v", audits)
+	}
+}
+
+func TestDepositRequest_ConcurrentApprovalsDepositOnce(t *testing.T) {
+	f := setup(t)
+	r, _ := f.s.RequestDeposit(ctx, ask(f.bob, f.bobW, "10"))
+	id := strconv.FormatInt(r.Id, 10)
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 5)
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := f.s.ApproveDepositRequest(ctx, theAdmin, id)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	ok := 0
+	for err := range errs {
+		if err == nil {
+			ok++
+		} else {
+			wantCode(t, err, t7Error.DepositRequestNotPending)
+		}
+	}
+	if ok != 1 {
+		t.Fatalf("%d approvals passed, want 1", ok)
+	}
+	if got := usd(t, f.core, f.bobW); !got.Equal(decimal.NewFromInt(15)) {
+		t.Fatalf("balance = %s, want 15", got)
+	}
+}
+
+func TestDepositRequest_RejectAndCancel(t *testing.T) {
+	f := setup(t)
+	r1, _ := f.s.RequestDeposit(ctx, ask(f.bob, f.bobW, "10"))
+	r2, _ := f.s.RequestDeposit(ctx, ask(f.bob, f.bobW, "11"))
+
+	rej, err := f.s.RejectDepositRequest(ctx, theAdmin, strconv.FormatInt(r1.Id, 10), "no matching transfer")
+	if err != nil || rej.Status != "rejected" || rej.ReviewNote != "no matching transfer" {
+		t.Fatalf("reject = %+v, %v", rej, err)
+	}
+	// only the owner can cancel; someone else's request looks missing
+	_, err = f.s.CancelDepositRequest(ctx, f.alice, strconv.FormatInt(r2.Id, 10))
+	wantCode(t, err, t7Error.DepositRequestNotFound)
+	can, err := f.s.CancelDepositRequest(ctx, f.bob, strconv.FormatInt(r2.Id, 10))
+	if err != nil || can.Status != "cancelled" || can.ReviewedBy != nil {
+		t.Fatalf("cancel = %+v, %v", can, err)
+	}
+	if got := usd(t, f.core, f.bobW); !got.Equal(decimal.NewFromInt(5)) {
+		t.Fatalf("balance = %s, want unchanged 5", got)
+	}
+	var actions []string
+	f.core.Raw(`SELECT action FROM audit_log`).Scan(&actions)
+	if len(actions) != 1 || actions[0] != "deposit.reject" {
+		t.Fatalf("audit = %v", actions)
+	}
+
+	for _, id := range []string{"", "abc", "-1", "999"} {
+		_, err := f.s.ApproveDepositRequest(ctx, theAdmin, id)
+		wantCode(t, err, t7Error.DepositRequestNotFound)
+	}
+	_, err = f.s.RejectDepositRequest(ctx, theAdmin, strconv.FormatInt(r1.Id, 10), strings.Repeat("x", 256))
+	wantCode(t, err, t7Error.InvalidBody)
+}
+
+func TestDepositRequest_Rules(t *testing.T) {
+	f := setup(t)
+	// only into your own wallet, valid amounts
+	_, err := f.s.RequestDeposit(ctx, ask(f.alice, f.bobW, "1"))
+	wantCode(t, err, t7Error.WalletNotFound)
+	_, err = f.s.RequestDeposit(ctx, ask(f.bob, f.bobW, "0"))
+	wantCode(t, err, t7Error.InvalidBody)
+	_, err = f.s.RequestDeposit(ctx, ask(f.bob, f.bobW, "1.001"))
+	wantCode(t, err, t7Error.InvalidBody)
+
+	// at most MaxPendingDeposits waiting
+	for i := 0; i < MaxPendingDeposits; i++ {
+		if _, err := f.s.RequestDeposit(ctx, ask(f.bob, f.bobW, "1")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = f.s.RequestDeposit(ctx, ask(f.bob, f.bobW, "1"))
+	wantCode(t, err, t7Error.TooManyPendingDeposits)
+
+	// the balance cap is checked at approval
+	f.core.Exec(`UPDATE balance SET amount = ? WHERE wallet_id = ? AND currency = 'usd'`, currency.MaxBalance.String(), f.aliceW)
+	r, _ := f.s.RequestDeposit(ctx, ask(f.alice, f.aliceW, "1"))
+	_, err = f.s.ApproveDepositRequest(ctx, theAdmin, strconv.FormatInt(r.Id, 10))
+	wantCode(t, err, t7Error.BalanceLimitExceeded)
+	page, _ := f.s.ListDepositRequests(ctx, DepositRequestQuery{UserId: f.alice})
+	if len(page.Requests) != 1 || page.Requests[0].Status != "pending" {
+		t.Fatalf("a refused approval must leave the request pending: %+v", page.Requests)
+	}
+}
+
+func TestDepositRequest_List(t *testing.T) {
+	f := setup(t)
+	var ids []int64
+	for i := 0; i < 3; i++ {
+		r, _ := f.s.RequestDeposit(ctx, ask(f.bob, f.bobW, "1"))
+		ids = append(ids, r.Id)
+	}
+	a, _ := f.s.RequestDeposit(ctx, ask(f.alice, f.aliceW, "1"))
+	_, _ = f.s.ApproveDepositRequest(ctx, theAdmin, strconv.FormatInt(ids[0], 10))
+
+	first, err := f.s.ListDepositRequests(ctx, DepositRequestQuery{UserId: f.bob, Limit: 2})
+	if err != nil || len(first.Requests) != 2 || first.Requests[0].Id != ids[2] || first.NextCursor == "" {
+		t.Fatalf("bob page 1 = %+v, %v", first, err)
+	}
+	rest, _ := f.s.ListDepositRequests(ctx, DepositRequestQuery{UserId: f.bob, Cursor: first.NextCursor, Limit: 2})
+	if len(rest.Requests) != 1 || rest.Requests[0].Id != ids[0] || rest.NextCursor != "" {
+		t.Fatalf("bob page 2 = %+v", rest)
+	}
+	pending, _ := f.s.ListDepositRequests(ctx, DepositRequestQuery{Status: "pending"})
+	if len(pending.Requests) != 3 || pending.Requests[0].Id != a.Id {
+		t.Fatalf("pending = %+v", pending.Requests)
+	}
+	for _, q := range []DepositRequestQuery{{Status: "done"}, {UserId: "nope"}, {Cursor: "x"}} {
+		_, err := f.s.ListDepositRequests(ctx, q)
+		wantCode(t, err, t7Error.InvalidBody)
+	}
+}
