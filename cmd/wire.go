@@ -24,6 +24,7 @@ func InitializeApp() *App {
 		internal.ProvideCacheCore,
 		internal.ProvideSqlCore,
 		internal.ProvidePolicyWatcher,
+		internal.ProvideIdGenerator,
 		db.New,
 		cache.New,
 		handler.NewAuthController,

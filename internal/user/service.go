@@ -34,6 +34,20 @@ type Service interface {
 	UpdateInfo(ctx context.Context, userId string, info models.UserInfo) error
 	// GetStatus returns the current account status (cached briefly).
 	GetStatus(ctx context.Context, userId string) (authV1.AccountStatus, error)
+
+	// ChangePassword checks the current password, stores the new one and ends
+	// every other session of the user (keepSid is the caller's session).
+	ChangePassword(ctx context.Context, userId, current, next, keepSid string) error
+
+	// admin
+	// SetStatus changes the account status at once; blocking also ends all the
+	// user's sessions.
+	SetStatus(ctx context.Context, userId string, status authV1.AccountStatus) error
+	// SetRole replaces the user's role; it applies from the next request.
+	SetRole(ctx context.Context, userId string, role authV1.Role) error
+	// ListUsers returns one page of users ordered by id; next is the cursor for
+	// the following page, empty on the last.
+	ListUsers(ctx context.Context, cursor string, limit int) (users []Account, next string, err error)
 }
 
 // defaultCurrencies get a zero balance in every new wallet.

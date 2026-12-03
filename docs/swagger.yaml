@@ -35,6 +35,48 @@ definitions:
       success:
         type: boolean
     type: object
+  types.HttpAdminUser:
+    properties:
+      createdAt:
+        description: unix ms
+        example: 1764682120000
+        type: integer
+      email:
+        example: alice@example.com
+        type: string
+      nickname:
+        example: Ali
+        type: string
+      role:
+        description: admin, user or none
+        example: user
+        type: string
+      status:
+        example: activated
+        type: string
+      userId:
+        example: f47ac10b-58cc-0372-8567-0e02b2c3d479
+        type: string
+      username:
+        example: alice
+        type: string
+    type: object
+  types.HttpChangePasswordReq:
+    properties:
+      currentPassword:
+        example: old-password
+        maxLength: 72
+        type: string
+      newPassword:
+        description: 8 to 72 bytes
+        example: new-password
+        maxLength: 72
+        minLength: 8
+        type: string
+    required:
+    - currentPassword
+    - newPassword
+    type: object
   types.HttpCreateUserReq:
     properties:
       email:
@@ -227,6 +269,27 @@ definitions:
         example: b8974256-1f17-477f-8638-c7ebbac656d7
         type: string
     type: object
+  types.HttpListUsersResp:
+    properties:
+      code:
+        example: 3000
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/types.HttpAdminUser'
+        type: array
+      message:
+        example: ok
+        type: string
+      nextCursor:
+        description: NextCursor fetches the next page (?cursor=); empty on the last
+          page.
+        example: f47ac10b-58cc-0372-8567-0e02b2c3d479
+        type: string
+      requestId:
+        example: b8974256-1f17-477f-8638-c7ebbac656d7
+        type: string
+    type: object
   types.HttpLoginReq:
     properties:
       password:
@@ -278,6 +341,26 @@ definitions:
       tokenType:
         example: Bearer
         type: string
+    type: object
+  types.HttpLogoutAllResp:
+    properties:
+      code:
+        example: 3000
+        type: integer
+      data:
+        $ref: '#/definitions/types.HttpLogoutAllRespData'
+      message:
+        example: ok
+        type: string
+      requestId:
+        example: b8974256-1f17-477f-8638-c7ebbac656d7
+        type: string
+    type: object
+  types.HttpLogoutAllRespData:
+    properties:
+      endedSessions:
+        example: 3
+        type: integer
     type: object
   types.HttpRefreshReq:
     properties:
@@ -331,6 +414,29 @@ definitions:
       requestId:
         example: 27c0a70e-59ab-4a94-872c-5f014aaa047f
         type: string
+    type: object
+  types.HttpSetUserRoleReq:
+    properties:
+      role:
+        enum:
+        - admin
+        - user
+        example: user
+        type: string
+    required:
+    - role
+    type: object
+  types.HttpSetUserStatusReq:
+    properties:
+      status:
+        enum:
+        - blocked
+        - initialized
+        - activated
+        example: blocked
+        type: string
+    required:
+    - status
     type: object
   types.HttpTransferMoneyReq:
     properties:
@@ -482,6 +588,30 @@ paths:
       tags:
       - V1
       - User
+  /admin/v1/users:
+    get:
+      parameters:
+      - description: nextCursor of the previous page
+        in: query
+        name: cursor
+        type: string
+      - description: page size, 1-200 (default 50)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpListUsersResp'
+      security:
+      - BearerAuth: []
+      summary: List users
+      tags:
+      - V1
+      - Admin
   /admin/v1/users/{userId}:
     delete:
       parameters:
@@ -569,6 +699,71 @@ paths:
       tags:
       - V1
       - User
+  /admin/v1/users/{userId}/role:
+    put:
+      description: Replaces the user's role; takes effect on the user's next request.
+      parameters:
+      - description: User ID
+        in: path
+        name: userId
+        required: true
+        type: string
+      - description: Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/types.HttpSetUserRoleReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpRespBase'
+        "404":
+          description: user not found
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Set role
+      tags:
+      - V1
+      - Admin
+  /admin/v1/users/{userId}/status:
+    put:
+      description: Takes effect on the user's next request. Blocking also ends all
+        the user's sessions.
+      parameters:
+      - description: User ID
+        in: path
+        name: userId
+        required: true
+        type: string
+      - description: Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/types.HttpSetUserStatusReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpRespBase'
+        "404":
+          description: user not found
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Set account status
+      tags:
+      - V1
+      - Admin
   /api/v1/login/native:
     post:
       parameters:
@@ -654,6 +849,22 @@ paths:
       tags:
       - V1
       - Login
+  /api/v1/logout/all:
+    post:
+      description: Ends every session of the caller, this one included.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpLogoutAllResp'
+      security:
+      - BearerAuth: []
+      summary: Log out everywhere
+      tags:
+      - V1
+      - Login
   /api/v1/transfer:
     post:
       parameters:
@@ -732,6 +943,34 @@ paths:
       security:
       - BearerAuth: []
       summary: Update user info
+      tags:
+      - V1
+      - User
+  /api/v1/user/password:
+    put:
+      description: Checks the current password, stores the new one and ends every
+        other session of the user.
+      parameters:
+      - description: Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/types.HttpChangePasswordReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpRespBase'
+        "400":
+          description: current password incorrect (code 1056) or invalid body
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Change password
       tags:
       - V1
       - User
@@ -966,7 +1205,7 @@ paths:
       - Health
 securityDefinitions:
   BearerAuth:
-    description: '"Bearer <token>" (a bare token is accepted too)'
+    description: '"Bearer <access token>"'
     in: header
     name: Authorization
     type: apiKey

@@ -40,6 +40,9 @@ type UserRepo interface {
 	GetUserById(ctx context.Context, userId string) (models.User, error)
 	UpdateUserInfo(ctx context.Context, userId string, info models.UserInfo) error
 	SetUserStatus(ctx context.Context, userId string, status authV1.AccountStatus) error
+	UpdateUserPassword(ctx context.Context, userId string, hash string) error
+	// ListUsers returns up to limit users with id > afterId, ordered by id.
+	ListUsers(ctx context.Context, afterId string, limit int) ([]models.User, error)
 	// DeleteUser removes the user with its wallets and balances; history is kept.
 	DeleteUser(ctx context.Context, userId string) error
 }

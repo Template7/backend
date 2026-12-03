@@ -11,10 +11,10 @@ import (
 
 	"github.com/Template7/backend/internal/currency"
 	"github.com/Template7/backend/internal/db"
+	"github.com/Template7/backend/internal/idgen"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/common/logger"
 	"github.com/Template7/common/models"
-	"github.com/Template7/common/t7Id"
 	v1 "github.com/Template7/protobuf/gen/proto/template7/wallet"
 	"github.com/shopspring/decimal"
 )
@@ -49,12 +49,14 @@ type Service interface {
 
 type service struct {
 	db  db.Client
+	ids *idgen.Generator
 	log *logger.Logger
 }
 
-func New(db db.Client, log *logger.Logger) Service {
+func New(db db.Client, ids *idgen.Generator, log *logger.Logger) Service {
 	return &service{
 		db:  db,
+		ids: ids,
 		log: log.WithService("wallet"),
 	}
 }
@@ -111,7 +113,7 @@ func (s *service) Deposit(ctx context.Context, req MoneyRequest) error {
 			return err
 		}
 		return tx.CreateDepositHistory(ctx, models.DepositHistory{
-			Id:            newId(),
+			Id:            s.ids.Next(),
 			WalletId:      req.WalletId,
 			Currency:      m.Currency,
 			Amount:        m.Amount,
@@ -143,7 +145,7 @@ func (s *service) Withdraw(ctx context.Context, req MoneyRequest) error {
 			return err
 		}
 		return tx.CreateWithdrawHistory(ctx, models.WithdrawHistory{
-			Id:            newId(),
+			Id:            s.ids.Next(),
 			WalletId:      req.WalletId,
 			Currency:      m.Currency,
 			Amount:        m.Amount,
@@ -191,7 +193,7 @@ func (s *service) Transfer(ctx context.Context, req MoneyRequest) error {
 			return err
 		}
 		return tx.CreateTransferHistory(ctx, models.TransferHistory{
-			Id:                    newId(),
+			Id:                    s.ids.Next(),
 			FromWalletId:          from,
 			ToWalletId:            to,
 			Currency:              m.Currency,
@@ -300,10 +302,6 @@ func dbError(err error) error {
 		return t7Error.WalletNotFound
 	}
 	return t7Error.DbOperationFail.WithDetail(err.Error())
-}
-
-func newId() int64 {
-	return t7Id.New().Generate().Int64()
 }
 
 func toBalance(currency string, amount decimal.Decimal) *v1.Balance {

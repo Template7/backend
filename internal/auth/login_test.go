@@ -2,12 +2,14 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/Template7/backend/internal/cache/cachetest"
 	"github.com/Template7/backend/internal/config"
+	"github.com/Template7/backend/internal/db"
 	"github.com/Template7/backend/internal/db/dbtest"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/common/logger"
@@ -239,6 +241,27 @@ func TestRefresh_RotatesTokens(t *testing.T) {
 	}
 }
 
+func TestRefresh_RetryInGraceGetsSameTokens(t *testing.T) {
+	s := newRealService(t)
+	first, _ := login(t, s)
+
+	second, err := s.Refresh(ctx, first.RefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the response was lost (or another tab refreshed): same token again
+	retry, err := s.Refresh(ctx, first.RefreshToken)
+	if err != nil {
+		t.Fatalf("retry within grace must succeed: %v", err)
+	}
+	if retry.RefreshToken != second.RefreshToken {
+		t.Fatal("retry must return the same refresh token")
+	}
+	if _, err := s.Refresh(ctx, second.RefreshToken); err != nil {
+		t.Fatalf("the session must still work: %v", err)
+	}
+}
+
 func TestRefresh_ReplayEndsSession(t *testing.T) {
 	s := newRealService(t)
 	first, claims := login(t, s)
@@ -247,12 +270,55 @@ func TestRefresh_ReplayEndsSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// someone replays the old refresh token: refused, and the whole session ends
+	third, err := s.Refresh(ctx, second.RefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the first token is two rotations old: a copy, not a retry
 	_, err = s.Refresh(ctx, first.RefreshToken)
 	wantCode(t, err, t7Error.InvalidRefreshToken)
-	_, err = s.Refresh(ctx, second.RefreshToken)
+	_, err = s.Refresh(ctx, third.RefreshToken)
 	wantCode(t, err, t7Error.InvalidRefreshToken)
 	wantCode(t, s.CheckSession(ctx, claims), t7Error.SessionEnded)
+}
+
+type failingUsers struct{ db.UserRepo }
+
+func (failingUsers) GetUserById(context.Context, string) (models.User, error) {
+	return models.User{}, errors.New("connection reset")
+}
+
+func TestRefresh_FailureDoesNotUseUpToken(t *testing.T) {
+	s := newRealService(t)
+	tk, _ := login(t, s)
+
+	svc := s.(*service)
+	realDb := svc.db
+	svc.db = failingUsers{realDb}
+	_, err := s.Refresh(ctx, tk.RefreshToken)
+	wantCode(t, err, t7Error.DbOperationFail)
+
+	svc.db = realDb
+	if _, err := s.Refresh(ctx, tk.RefreshToken); err != nil {
+		t.Fatalf("token must still work after a failed refresh: %v", err)
+	}
+}
+
+func TestLogoutAll_KeepsCurrentSession(t *testing.T) {
+	s := newRealService(t)
+	_, a := login(t, s)
+	_, b := login(t, s)
+	_, c := login(t, s)
+
+	n, err := s.LogoutAll(ctx, "u-alice", a.Sid)
+	if err != nil || n != 2 {
+		t.Fatalf("ended %d sessions, %v; want 2", n, err)
+	}
+	if err := s.CheckSession(ctx, a); err != nil {
+		t.Fatalf("kept session ended: %v", err)
+	}
+	wantCode(t, s.CheckSession(ctx, b), t7Error.SessionEnded)
+	wantCode(t, s.CheckSession(ctx, c), t7Error.SessionEnded)
 }
 
 func TestRefresh_Rejects(t *testing.T) {

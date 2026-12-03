@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache/cachetest"
 	"github.com/Template7/backend/internal/config"
 	"github.com/Template7/backend/internal/db/dbtest"
+	"github.com/Template7/backend/internal/idgen"
 	"github.com/Template7/backend/internal/route/handler"
 	"github.com/Template7/backend/internal/route/middleware"
 	"github.com/Template7/backend/internal/t7Error"
@@ -45,14 +47,15 @@ func newTestApp(t *testing.T) *testApp {
 	mem := cachetest.New()
 	authSvc := auth.New(client, core, mem, nil, log, cfg)
 	userSvc := user.New(authSvc, client, mem, log)
-	walletSvc := wallet.New(client, log)
+	ids, _ := idgen.New(0)
+	walletSvc := wallet.New(client, ids, log)
 
 	app := NewApp(
 		handler.NewAuthController(authSvc),
 		handler.NewUserController(userSvc),
 		handler.NewWalletController(walletSvc),
 		handler.NewHealthController(client, mem),
-		middleware.New(userSvc, authSvc, log),
+		middleware.New(userSvc, authSvc, mem, cfg, log),
 		authSvc, client, cfg, log)
 	return &testApp{t: t, router: app.SetupRoutes(), users: userSvc, cache: mem}
 }
@@ -72,6 +75,9 @@ func (a *testApp) do(method, path, token string, body interface{}) resp {
 	req := httptest.NewRequest(method, path, &buf)
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
+		if !strings.HasPrefix(token, "Bearer ") {
+			token = "Bearer " + token
+		}
 		req.Header.Set("Authorization", token)
 	}
 	w := httptest.NewRecorder()
@@ -316,7 +322,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 	})
 
 	t.Run("request id comes back as a header", func(t *testing.T) {
-		w := a.raw(http.MethodGet, "/api/v1/user/info", map[string]string{"Authorization": alice}, nil)
+		w := a.raw(http.MethodGet, "/api/v1/user/info", map[string]string{"Authorization": "Bearer " + alice}, nil)
 		var body struct{ RequestId string }
 		_ = json.Unmarshal(w.Body.Bytes(), &body)
 		if h := w.Header().Get("X-Request-Id"); h == "" || h != body.RequestId {
@@ -330,7 +336,11 @@ func TestEndToEnd_Refinements(t *testing.T) {
 		a.cache.Down = true
 		a.expect(a.do(http.MethodGet, "/readyz", "", nil), http.StatusServiceUnavailable, code(t7Error.NotReady))
 		a.cache.Down = false
-		if w := a.raw(http.MethodGet, "/metrics", nil, nil); w.Code != http.StatusOK || !bytes.Contains(w.Body.Bytes(), []byte("http_request_duration_seconds")) {
+		// metrics live on their own port, not the API router
+		a.expect(a.do(http.MethodGet, "/metrics", "", nil), http.StatusNotFound, code(t7Error.RouteNotFound))
+		w := httptest.NewRecorder()
+		MetricsHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		if w.Code != http.StatusOK || !bytes.Contains(w.Body.Bytes(), []byte("http_request_duration_seconds")) {
 			t.Fatalf("metrics: %d", w.Code)
 		}
 	})
@@ -354,7 +364,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 	})
 
 	t.Run("cents and idempotent retries", func(t *testing.T) {
-		key := map[string]string{"Authorization": alice, "Idempotency-Key": "dep-1"}
+		key := map[string]string{"Authorization": "Bearer " + alice, "Idempotency-Key": "dep-1"}
 		for i := 0; i < 2; i++ {
 			if w := a.raw(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", key, map[string]interface{}{"currency": "usd", "amount": "10.25"}); w.Code != http.StatusOK {
 				t.Fatalf("deposit %d: %d %s", i, w.Code, w.Body)
@@ -381,12 +391,12 @@ func TestEndToEnd_Refinements(t *testing.T) {
 		r := a.do(http.MethodGet, "/api/v1/wallets/"+aliceWallet+"/history?limit=1", alice, nil)
 		a.expect(r, http.StatusOK, 3000)
 		var page struct{ NextCursor string }
-		w := a.raw(http.MethodGet, "/api/v1/wallets/"+aliceWallet+"/history?limit=1", map[string]string{"Authorization": alice}, nil)
+		w := a.raw(http.MethodGet, "/api/v1/wallets/"+aliceWallet+"/history?limit=1", map[string]string{"Authorization": "Bearer " + alice}, nil)
 		_ = json.Unmarshal(w.Body.Bytes(), &page)
 		if page.NextCursor == "" {
 			t.Fatal("want a next cursor with 2 entries and limit 1")
 		}
-		w = a.raw(http.MethodGet, "/api/v1/wallets/"+aliceWallet+"/history?limit=1&cursor="+page.NextCursor, map[string]string{"Authorization": alice}, nil)
+		w = a.raw(http.MethodGet, "/api/v1/wallets/"+aliceWallet+"/history?limit=1&cursor="+page.NextCursor, map[string]string{"Authorization": "Bearer " + alice}, nil)
 		var last struct {
 			Data       []struct{ Direction string }
 			NextCursor string
@@ -425,12 +435,130 @@ func TestEndToEnd_Refinements(t *testing.T) {
 		_ = json.Unmarshal(r.Data, &next)
 		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", next.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusOK, 3000)
 
-		// replaying the first refresh token ends the session for everyone holding it
+		// a retry of the same refresh (lost response) gets the same refresh token
+		r = a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken})
+		a.expect(r, http.StatusOK, 3000)
+		var retry loginData
+		_ = json.Unmarshal(r.Data, &retry)
+		if retry.RefreshToken != next.RefreshToken {
+			t.Fatal("retry within the grace period must return the same refresh token")
+		}
+
+		// rotate once more; now the first token is a stale copy: the session ends
+		r = a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": next.RefreshToken})
+		a.expect(r, http.StatusOK, 3000)
+		var third loginData
+		_ = json.Unmarshal(r.Data, &third)
 		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken}),
 			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
-		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": next.RefreshToken}),
+		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": third.RefreshToken}),
 			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", next.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", third.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
 			http.StatusUnauthorized, code(t7Error.SessionEnded))
+	})
+}
+
+func TestEndToEnd_AccountAndAdmin(t *testing.T) {
+	a := newTestApp(t)
+	admin := a.bootstrapAdmin()
+	a.createUser(admin, "alice", true)
+
+	t.Run("bare token is rejected", func(t *testing.T) {
+		w := a.raw(http.MethodGet, "/api/v1/user/info", map[string]string{"Authorization": admin}, nil)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("bare token: %d", w.Code)
+		}
+	})
+
+	t.Run("password change ends other sessions", func(t *testing.T) {
+		phone := a.loginTokens("alice", "pass-alice")
+		laptop := a.loginTokens("alice", "pass-alice")
+
+		a.expect(a.do(http.MethodPut, "/api/v1/user/password", laptop.AccessToken, map[string]string{"currentPassword": "wrong", "newPassword": "new-pass-alice"}),
+			http.StatusBadRequest, code(t7Error.WrongPassword))
+		a.expect(a.do(http.MethodPut, "/api/v1/user/password", laptop.AccessToken, map[string]string{"currentPassword": "pass-alice", "newPassword": "new-pass-alice"}),
+			http.StatusOK, 3000)
+
+		// the phone session is gone, the laptop (where it was changed) stays
+		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": phone.RefreshToken}),
+			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
+		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": laptop.RefreshToken}), http.StatusOK, 3000)
+
+		a.expect(a.do(http.MethodPost, "/api/v1/login/native", "", map[string]string{"username": "alice", "password": "pass-alice"}),
+			http.StatusUnauthorized, code(t7Error.SignInFail))
+		a.loginTokens("alice", "new-pass-alice")
+	})
+
+	t.Run("logout everywhere", func(t *testing.T) {
+		one := a.loginTokens("alice", "new-pass-alice")
+		two := a.loginTokens("alice", "new-pass-alice")
+		r := a.do(http.MethodPost, "/api/v1/logout/all", one.AccessToken, nil)
+		a.expect(r, http.StatusOK, 3000)
+		for _, tk := range []loginData{one, two} {
+			a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken}),
+				http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
+		}
+	})
+
+	var aliceId string
+	t.Run("admin lists users", func(t *testing.T) {
+		r := a.do(http.MethodGet, "/admin/v1/users?limit=1", admin, nil)
+		a.expect(r, http.StatusOK, 3000)
+		w := a.raw(http.MethodGet, "/admin/v1/users?limit=200", map[string]string{"Authorization": "Bearer " + admin}, nil)
+		var page struct {
+			Data []struct{ UserId, Username, Role, Status string }
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &page)
+		for _, u := range page.Data {
+			if u.Username == "alice" {
+				aliceId = u.UserId
+				if u.Role != "user" || u.Status != "activated" {
+					t.Fatalf("alice = %+v", u)
+				}
+			}
+		}
+		if aliceId == "" || len(page.Data) != 2 {
+			t.Fatalf("users = %s", w.Body)
+		}
+	})
+
+	t.Run("admin changes role", func(t *testing.T) {
+		alice := a.login("alice", "new-pass-alice")
+		a.expect(a.do(http.MethodGet, "/admin/v1/users", alice, nil), http.StatusForbidden, code(t7Error.Forbidden))
+		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/role", admin, map[string]string{"role": "admin"}), http.StatusOK, 3000)
+		// same token, next request: the live role applies
+		a.expect(a.do(http.MethodGet, "/admin/v1/users", alice, nil), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/role", admin, map[string]string{"role": "user"}), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/role", admin, map[string]string{"role": "operator"}), http.StatusBadRequest, code(t7Error.InvalidBody))
+	})
+
+	t.Run("blocking applies at once and ends sessions", func(t *testing.T) {
+		tk := a.loginTokens("alice", "new-pass-alice")
+		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/status", admin, map[string]string{"status": "blocked"}), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodGet, "/api/v1/user/info", tk.AccessToken, nil), http.StatusForbidden, code(t7Error.BlockedAccount))
+		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken}),
+			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
+
+		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/status", admin, map[string]string{"status": "activated"}), http.StatusOK, 3000)
+		a.loginTokens("alice", "new-pass-alice")
+		a.expect(a.do(http.MethodPut, "/admin/v1/users/nobody/status", admin, map[string]string{"status": "blocked"}), http.StatusNotFound, code(t7Error.UserNotfound))
+	})
+
+	t.Run("body over the limit is 413", func(t *testing.T) {
+		big := strings.Repeat("x", 2<<20)
+		w := a.raw(http.MethodPost, "/api/v1/login/native", nil, map[string]string{"username": big, "password": "x"})
+		if w.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status %d, want 413", w.Code)
+		}
+	})
+
+	t.Run("money routes are rate limited", func(t *testing.T) {
+		alice := a.login("alice", "new-pass-alice")
+		wallet := a.walletId(alice)
+		var last resp
+		for i := 0; i < 61; i++ {
+			last = a.do(http.MethodPost, "/api/v1/wallets/"+wallet+"/deposit", alice, map[string]interface{}{"currency": "usd", "amount": 1})
+		}
+		a.expect(last, http.StatusTooManyRequests, code(t7Error.TooManyRequests))
 	})
 }

@@ -30,6 +30,15 @@ func (c *client) SetUserStatus(ctx context.Context, userId string, status authV1
 	return checkFound(c.db(ctx).Model(&models.User{}).Where("id = ?", userId).Update("status", status))
 }
 
+func (c *client) UpdateUserPassword(ctx context.Context, userId string, hash string) error {
+	return checkFound(c.db(ctx).Model(&models.User{}).Where("id = ?", userId).Update("password", hash))
+}
+
+func (c *client) ListUsers(ctx context.Context, afterId string, limit int) (users []models.User, err error) {
+	err = c.db(ctx).Where("id > ?", afterId).Order("id").Limit(limit).Find(&users).Error
+	return
+}
+
 func (c *client) DeleteUser(ctx context.Context, userId string) error {
 	// separate deletes instead of one join-delete: an inner join skips users
 	// without wallet/balance rows. History is kept for audit.

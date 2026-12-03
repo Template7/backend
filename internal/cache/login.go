@@ -39,6 +39,10 @@ func (c *client) ResetLoginFailures(ctx context.Context, key string) error {
 	return c.core.Del(ctx, loginFailuresKey(key)).Err()
 }
 
+func (c *client) CountRequest(ctx context.Context, key string, window time.Duration) (int64, error) {
+	return incrWithWindow.Run(ctx, c.core, []string{cacheKeyRateLimit + ":" + key}, window.Milliseconds()).Int64()
+}
+
 func loginFailuresKey(key string) string {
 	return cacheKeyLoginFailures + ":" + key
 }

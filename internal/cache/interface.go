@@ -12,6 +12,8 @@ const (
 	cacheKeyUserActivationCode = "activationCode"
 	cacheKeyLoginFailures      = "loginFailures"
 	cacheKeySession            = "session"
+	cacheKeyUserSessions       = "userSessions"
+	cacheKeyRateLimit          = "rate"
 	cacheKeyUserStatus         = "userStatus"
 	activationCodeTtl          = 24 * time.Hour
 )
@@ -38,16 +40,26 @@ type Interface interface {
 	DecrLoginFailures(ctx context.Context, key string) error
 	ResetLoginFailures(ctx context.Context, key string) error
 
+	// CountRequest counts one request for key and returns the count in the
+	// current fixed window (starting with the first request).
+	CountRequest(ctx context.Context, key string, window time.Duration) (int64, error)
+
 	// Sessions back refresh tokens. A session holds its user and the hash of its
-	// current refresh token; it expires if not refreshed within ttl.
+	// current refresh token; it expires if not refreshed within ttl. Each user
+	// has an index of their sessions, for logging out everywhere.
 	CreateSession(ctx context.Context, sid, userId, refreshHash string, ttl time.Duration) error
-	// RotateSession replaces the session's refresh token if oldHash is the current
-	// one and returns the user id. ErrSessionNotFound: no such (or an ended)
-	// session. ErrRefreshReused: oldHash was already rotated away, so the token was
-	// replayed; the session is deleted.
-	RotateSession(ctx context.Context, sid, oldHash, newHash string, ttl time.Duration) (userId string, err error)
+	// GetSessionUser returns ErrSessionNotFound for an ended session.
+	GetSessionUser(ctx context.Context, sid string) (userId string, err error)
+	// RotateSession replaces the refresh token hash oldHash with newHash.
+	// RetriedInGrace: oldHash was replaced by newHash less than grace ago (a retry).
+	// ErrSessionNotFound: no such session. ErrRefreshReused: oldHash is stale, so
+	// the token was replayed; the session is deleted.
+	RotateSession(ctx context.Context, sid, userId, oldHash, newHash string, ttl, grace time.Duration) (RotateResult, error)
 	SessionExists(ctx context.Context, sid string) (bool, error)
 	DeleteSession(ctx context.Context, sid string) error
+	// DeleteUserSessions ends every session of the user except keep (may be
+	// empty) and returns how many it ended.
+	DeleteUserSessions(ctx context.Context, userId string, keep string) (int, error)
 
 	// SetUserStatus caches a user's account status for ttl.
 	SetUserStatus(ctx context.Context, userId string, status int32, ttl time.Duration) error

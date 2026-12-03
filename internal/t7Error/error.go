@@ -7,13 +7,11 @@ import (
 )
 
 type Code int
-type Type int
 
 type Error struct {
 	Code    Code   `json:"code" example:"1024"`
 	Message string `json:"message" example:"token unauthorized"`
 	Detail  string `json:"detail" example:"empty token"`
-	Type    Type   `json:"type" example:"32"`
 	status  int
 }
 

@@ -87,6 +87,45 @@ const docTemplate = `{
                 }
             }
         },
+        "/admin/v1/users": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Admin"
+                ],
+                "summary": "List users",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "nextCursor of the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size, 1-200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpListUsersResp"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/v1/users/{userId}": {
             "delete": {
                 "security": [
@@ -223,6 +262,106 @@ const docTemplate = `{
                 }
             }
         },
+        "/admin/v1/users/{userId}/role": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replaces the user's role; takes effect on the user's next request.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Admin"
+                ],
+                "summary": "Set role",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "User ID",
+                        "name": "userId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpSetUserRoleReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespBase"
+                        }
+                    },
+                    "404": {
+                        "description": "user not found",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/users/{userId}/status": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Takes effect on the user's next request. Blocking also ends all the user's sessions.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Admin"
+                ],
+                "summary": "Set account status",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "User ID",
+                        "name": "userId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpSetUserStatusReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespBase"
+                        }
+                    },
+                    "404": {
+                        "description": "user not found",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/login/native": {
             "post": {
                 "produces": [
@@ -343,6 +482,32 @@ const docTemplate = `{
                         "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/logout/all": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Ends every session of the caller, this one included.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Login"
+                ],
+                "summary": "Log out everywhere",
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpLogoutAllResp"
                         }
                     }
                 }
@@ -469,6 +634,49 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/user/password": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Checks the current password, stores the new one and ends every other session of the user.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "User"
+                ],
+                "summary": "Change password",
+                "parameters": [
+                    {
+                        "description": "Request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpChangePasswordReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespBase"
+                        }
+                    },
+                    "400": {
+                        "description": "current password incorrect (code 1056) or invalid body",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -885,6 +1093,62 @@ const docTemplate = `{
                 }
             }
         },
+        "types.HttpAdminUser": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "description": "unix ms",
+                    "type": "integer",
+                    "example": 1764682120000
+                },
+                "email": {
+                    "type": "string",
+                    "example": "alice@example.com"
+                },
+                "nickname": {
+                    "type": "string",
+                    "example": "Ali"
+                },
+                "role": {
+                    "description": "admin, user or none",
+                    "type": "string",
+                    "example": "user"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "activated"
+                },
+                "userId": {
+                    "type": "string",
+                    "example": "f47ac10b-58cc-0372-8567-0e02b2c3d479"
+                },
+                "username": {
+                    "type": "string",
+                    "example": "alice"
+                }
+            }
+        },
+        "types.HttpChangePasswordReq": {
+            "type": "object",
+            "required": [
+                "currentPassword",
+                "newPassword"
+            ],
+            "properties": {
+                "currentPassword": {
+                    "type": "string",
+                    "maxLength": 72,
+                    "example": "old-password"
+                },
+                "newPassword": {
+                    "description": "8 to 72 bytes",
+                    "type": "string",
+                    "maxLength": 72,
+                    "minLength": 8,
+                    "example": "new-password"
+                }
+            }
+        },
         "types.HttpCreateUserReq": {
             "type": "object",
             "required": [
@@ -1147,6 +1411,34 @@ const docTemplate = `{
                 }
             }
         },
+        "types.HttpListUsersResp": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer",
+                    "example": 3000
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.HttpAdminUser"
+                    }
+                },
+                "message": {
+                    "type": "string",
+                    "example": "ok"
+                },
+                "nextCursor": {
+                    "description": "NextCursor fetches the next page (?cursor=); empty on the last page.",
+                    "type": "string",
+                    "example": "f47ac10b-58cc-0372-8567-0e02b2c3d479"
+                },
+                "requestId": {
+                    "type": "string",
+                    "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
+                }
+            }
+        },
         "types.HttpLoginReq": {
             "type": "object",
             "required": [
@@ -1212,6 +1504,35 @@ const docTemplate = `{
                 "tokenType": {
                     "type": "string",
                     "example": "Bearer"
+                }
+            }
+        },
+        "types.HttpLogoutAllResp": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer",
+                    "example": 3000
+                },
+                "data": {
+                    "$ref": "#/definitions/types.HttpLogoutAllRespData"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "ok"
+                },
+                "requestId": {
+                    "type": "string",
+                    "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
+                }
+            }
+        },
+        "types.HttpLogoutAllRespData": {
+            "type": "object",
+            "properties": {
+                "endedSessions": {
+                    "type": "integer",
+                    "example": 3
                 }
             }
         },
@@ -1288,6 +1609,39 @@ const docTemplate = `{
                 "requestId": {
                     "type": "string",
                     "example": "27c0a70e-59ab-4a94-872c-5f014aaa047f"
+                }
+            }
+        },
+        "types.HttpSetUserRoleReq": {
+            "type": "object",
+            "required": [
+                "role"
+            ],
+            "properties": {
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "admin",
+                        "user"
+                    ],
+                    "example": "user"
+                }
+            }
+        },
+        "types.HttpSetUserStatusReq": {
+            "type": "object",
+            "required": [
+                "status"
+            ],
+            "properties": {
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "blocked",
+                        "initialized",
+                        "activated"
+                    ],
+                    "example": "blocked"
                 }
             }
         },
@@ -1427,7 +1781,7 @@ const docTemplate = `{
     },
     "securityDefinitions": {
         "BearerAuth": {
-            "description": "\"Bearer \u003ctoken\u003e\" (a bare token is accepted too)",
+            "description": "\"Bearer \u003caccess token\u003e\"",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

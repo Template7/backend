@@ -25,8 +25,8 @@ type Memory struct {
 }
 
 type session struct {
-	userId, current string
-	expires         time.Time
+	userId, current, prev string
+	prevUntil, expires    time.Time
 }
 
 type entry struct {
@@ -127,6 +127,10 @@ func (m *Memory) DecrLoginFailures(_ context.Context, key string) error {
 	return nil
 }
 
+func (m *Memory) CountRequest(ctx context.Context, key string, window time.Duration) (int64, error) {
+	return m.IncrLoginFailures(ctx, "rate:"+key, window)
+}
+
 // LoginFailures returns the live count for key.
 func (m *Memory) LoginFailures(key string) int64 {
 	m.mu.Lock()
@@ -157,23 +161,48 @@ func (m *Memory) CreateSession(_ context.Context, sid, userId, refreshHash strin
 	return nil
 }
 
-func (m *Memory) RotateSession(_ context.Context, sid, oldHash, newHash string, ttl time.Duration) (string, error) {
+func (m *Memory) live(sid string) (session, bool) {
+	s, ok := m.sessions[sid]
+	if !ok || time.Now().After(s.expires) {
+		return session{}, false
+	}
+	return s, true
+}
+
+func (m *Memory) GetSessionUser(_ context.Context, sid string) (string, error) {
 	unlock, err := m.lock()
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
-	s, ok := m.sessions[sid]
-	if !ok || time.Now().After(s.expires) {
+	s, ok := m.live(sid)
+	if !ok {
 		return "", cache.ErrSessionNotFound
 	}
-	if s.current != oldHash {
-		delete(m.sessions, sid)
-		return "", cache.ErrRefreshReused
-	}
-	s.current, s.expires = newHash, time.Now().Add(ttl)
-	m.sessions[sid] = s
 	return s.userId, nil
+}
+
+func (m *Memory) RotateSession(_ context.Context, sid, _, oldHash, newHash string, ttl, grace time.Duration) (cache.RotateResult, error) {
+	unlock, err := m.lock()
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	s, ok := m.live(sid)
+	switch {
+	case !ok:
+		return 0, cache.ErrSessionNotFound
+	case s.current == oldHash:
+		s.prev, s.prevUntil, s.current = oldHash, time.Now().Add(grace), newHash
+		s.expires = time.Now().Add(ttl)
+		m.sessions[sid] = s
+		return cache.Rotated, nil
+	case s.prev == oldHash && s.current == newHash && !time.Now().After(s.prevUntil):
+		return cache.RetriedInGrace, nil
+	default:
+		delete(m.sessions, sid)
+		return 0, cache.ErrRefreshReused
+	}
 }
 
 func (m *Memory) SessionExists(_ context.Context, sid string) (bool, error) {
@@ -182,8 +211,8 @@ func (m *Memory) SessionExists(_ context.Context, sid string) (bool, error) {
 		return false, err
 	}
 	defer unlock()
-	s, ok := m.sessions[sid]
-	return ok && time.Now().Before(s.expires), nil
+	_, ok := m.live(sid)
+	return ok, nil
 }
 
 func (m *Memory) DeleteSession(_ context.Context, sid string) error {
@@ -194,6 +223,22 @@ func (m *Memory) DeleteSession(_ context.Context, sid string) error {
 	defer unlock()
 	delete(m.sessions, sid)
 	return nil
+}
+
+func (m *Memory) DeleteUserSessions(_ context.Context, userId string, keep string) (int, error) {
+	unlock, err := m.lock()
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	n := 0
+	for sid, s := range m.sessions {
+		if s.userId == userId && sid != keep {
+			delete(m.sessions, sid)
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (m *Memory) SetUserStatus(_ context.Context, userId string, status int32, ttl time.Duration) error {

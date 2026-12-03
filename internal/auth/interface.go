@@ -22,6 +22,8 @@ type Auth interface {
 	Refresh(ctx context.Context, refreshToken string) (Tokens, error)
 	// Logout ends the session the token belongs to.
 	Logout(ctx context.Context, claims *UserTokenClaims) error
+	// LogoutAll ends every session of the user except keepSid (may be empty).
+	LogoutAll(ctx context.Context, userId string, keepSid string) (int, error)
 
 	// ParseToken verifies an access token's signature and expiry (no Redis lookup).
 	ParseToken(ctx context.Context, token string) (*UserTokenClaims, error)
@@ -33,6 +35,8 @@ type Auth interface {
 
 	GetUserRole(ctx context.Context, userId string) (v1.Role, error)
 	AddUserRole(ctx context.Context, userId string, role v1.Role) error
+	// SetUserRole replaces the user's roles with role.
+	SetUserRole(ctx context.Context, userId string, role v1.Role) error
 	DeleteUserRoles(ctx context.Context, userId string) error
 
 	// SyncRolePolicies makes the stored RBAC policies of role exactly rules.

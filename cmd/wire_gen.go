@@ -36,10 +36,11 @@ func InitializeApp() *App {
 	authController := handler.NewAuthController(authAuth)
 	service := user.New(authAuth, client, cacheInterface, logger)
 	userController := handler.NewUserController(service)
-	walletService := wallet.New(client, logger)
+	generator := internal.ProvideIdGenerator(configConfig, redisClient, logger)
+	walletService := wallet.New(client, generator, logger)
 	walletController := handler.NewWalletController(walletService)
 	healthController := handler.NewHealthController(client, cacheInterface)
-	controller := middleware.New(service, authAuth, logger)
+	controller := middleware.New(service, authAuth, cacheInterface, configConfig, logger)
 	app := NewApp(authController, userController, walletController, healthController, controller, authAuth, client, configConfig, logger)
 	return app
 }

@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"github.com/Template7/backend/internal/auth"
+	"github.com/Template7/backend/internal/cache"
+	"github.com/Template7/backend/internal/config"
 	"github.com/Template7/backend/internal/user"
 	"github.com/Template7/common/logger"
 	"github.com/gin-gonic/gin"
@@ -16,16 +18,24 @@ const (
 )
 
 type Controller struct {
-	userSvc user.Service
-	authSvc auth.Auth
-	log     *logger.Logger
+	userSvc      user.Service
+	authSvc      auth.Auth
+	cache        cache.Interface
+	maxBodyBytes int64
+	log          *logger.Logger
 }
 
-func New(userSvc user.Service, authSvc auth.Auth, log *logger.Logger) *Controller {
+func New(userSvc user.Service, authSvc auth.Auth, cache cache.Interface, cfg *config.Config, log *logger.Logger) *Controller {
+	maxBody := cfg.Service.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = defaultMaxBodyBytes
+	}
 	return &Controller{
-		userSvc: userSvc,
-		authSvc: authSvc,
-		log:     log.WithService("middleware"),
+		userSvc:      userSvc,
+		authSvc:      authSvc,
+		cache:        cache,
+		maxBodyBytes: maxBody,
+		log:          log.WithService("middleware"),
 	}
 }
 

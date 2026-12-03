@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/Template7/backend/internal/auth"
+	"github.com/Template7/backend/internal/cache/cachetest"
+	"github.com/Template7/backend/internal/config"
 	"github.com/Template7/backend/internal/route/response"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/backend/internal/user"
@@ -47,7 +49,7 @@ func (f fakeUsers) GetStatus(_ context.Context, _ string) (authV1.AccountStatus,
 }
 
 func newTestController(dbStatus authV1.AccountStatus) *Controller {
-	return New(fakeUsers{dbStatus: dbStatus}, fakeAuth{}, logger.New("error", "console", "test"))
+	return New(fakeUsers{dbStatus: dbStatus}, fakeAuth{}, cachetest.New(), &config.Config{}, logger.New("error", "console", "test"))
 }
 
 func serve(handlers ...gin.HandlerFunc) (code int, reachedHandler bool) {
@@ -60,7 +62,7 @@ func serve(handlers ...gin.HandlerFunc) (code int, reachedHandler bool) {
 	r.GET("/x", handlers...)
 
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
-	req.Header.Set("Authorization", "token")
+	req.Header.Set("Authorization", "Bearer token")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	return w.Code, reachedHandler
@@ -143,9 +145,10 @@ func TestBearerToken(t *testing.T) {
 		"Bearer abc":   "abc",
 		"bearer abc":   "abc",
 		"BEARER  abc ": "abc",
-		"abc":          "abc",
+		"abc":          "", // the scheme is required
 		"":             "",
-		"Bearer ":      "Bearer",
+		"Bearer ":      "",
+		"Basic abc":    "",
 	}
 	for in, want := range cases {
 		if got := bearerToken(in); got != want {
@@ -157,7 +160,7 @@ func TestBearerToken(t *testing.T) {
 func TestAuthToken_UsesCurrentRoleNotTokenClaim(t *testing.T) {
 	// the token claims "user"; a changed role must win
 	gin.SetMode(gin.TestMode)
-	m := New(fakeUsers{dbStatus: authV1.AccountStatus_activated}, roleAuth{role: authV1.Role_admin}, logger.New("error", "console", "test"))
+	m := New(fakeUsers{dbStatus: authV1.AccountStatus_activated}, roleAuth{role: authV1.Role_admin}, cachetest.New(), &config.Config{}, logger.New("error", "console", "test"))
 	r := gin.New()
 	var role string
 	r.GET("/x", m.AuthToken, func(c *gin.Context) { role = c.GetString(Role) })
@@ -179,7 +182,7 @@ func (f roleAuth) GetUserRole(_ context.Context, _ string) (authV1.Role, error) 
 }
 
 func TestPermission_DeniedIs403(t *testing.T) {
-	m := New(fakeUsers{dbStatus: authV1.AccountStatus_activated}, fakeAuth{allow: false}, logger.New("error", "console", "test"))
+	m := New(fakeUsers{dbStatus: authV1.AccountStatus_activated}, fakeAuth{allow: false}, cachetest.New(), &config.Config{}, logger.New("error", "console", "test"))
 	code, reached := serve(m.AuthToken, m.Permission)
 	if reached || code != http.StatusForbidden {
 		t.Fatalf("want 403, code=%d reached=%v", code, reached)
@@ -219,7 +222,7 @@ func (f sessionAuth) CheckSession(_ context.Context, claims *auth.UserTokenClaim
 
 func TestActiveSession(t *testing.T) {
 	for _, ended := range []bool{false, true} {
-		m := New(fakeUsers{dbStatus: authV1.AccountStatus_activated}, sessionAuth{ended: ended}, logger.New("error", "console", "test"))
+		m := New(fakeUsers{dbStatus: authV1.AccountStatus_activated}, sessionAuth{ended: ended}, cachetest.New(), &config.Config{}, logger.New("error", "console", "test"))
 		code, reached := serve(m.AuthToken, m.ActiveSession)
 		if ended && (reached || code != http.StatusUnauthorized) {
 			t.Fatalf("ended session: code=%d reached=%v, want 401", code, reached)

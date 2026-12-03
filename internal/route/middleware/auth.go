@@ -28,7 +28,7 @@ func (m *Controller) Permission(c *gin.Context) {
 func (m *Controller) AuthToken(c *gin.Context) {
 	token := bearerToken(c.GetHeader("Authorization"))
 	if token == "" {
-		response.Error(c, t7Error.InvalidToken.WithDetail("empty token"))
+		response.Error(c, t7Error.InvalidToken.WithDetail(`missing "Authorization: Bearer <token>"`))
 		return
 	}
 	ctx := c.Request.Context()
@@ -81,13 +81,14 @@ func (m *Controller) ActiveSession(c *gin.Context) {
 	c.Next()
 }
 
-// bearerToken accepts "Bearer <token>" (any case) as well as a bare token.
+// bearerToken returns the token of an "Authorization: Bearer <token>" header
+// (scheme in any case, RFC 6750); anything else yields "".
 func bearerToken(header string) string {
 	header = strings.TrimSpace(header)
 	if len(header) > 7 && strings.EqualFold(header[:7], "bearer ") {
 		return strings.TrimSpace(header[7:])
 	}
-	return header
+	return ""
 }
 
 // CheckAccountStatusActivated allows only activated accounts.

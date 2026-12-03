@@ -21,12 +21,6 @@ func New(sqlCore *gorm.DB, log *logger.Logger) Client {
 	return c
 }
 
-// Migrate creates or updates the tables this service owns. The shared tables
-// (user, wallet, balance, history) are managed with the common models.
-func Migrate(core *gorm.DB) error {
-	return core.AutoMigrate(&IdempotencyKey{})
-}
-
 func (c *client) db(ctx context.Context) *gorm.DB {
 	return c.core.WithContext(ctx)
 }
