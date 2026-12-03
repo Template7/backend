@@ -44,9 +44,22 @@ type Service interface {
 	GetUserWallets(ctx context.Context, userId string) ([]*v1.Wallet, error)
 	GetWallet(ctx context.Context, userId string, walletId string) (*v1.Wallet, error)
 
-	// Deposit adds money to any wallet. Only admins may call it (the route is
-	// under /admin); the wallet's owner is not checked.
+	// Deposit adds money to any wallet at once. Only admins may call it (the
+	// route is under /admin); the wallet's owner is not checked.
 	Deposit(ctx context.Context, req MoneyRequest) error
+
+	// RequestDeposit asks for money to be added to one of the caller's wallets;
+	// nothing moves until the admin approves it.
+	RequestDeposit(ctx context.Context, req MoneyRequest) (DepositRequest, error)
+	// CancelDepositRequest withdraws one of the caller's pending requests.
+	CancelDepositRequest(ctx context.Context, userId string, id string) (DepositRequest, error)
+	// ApproveDepositRequest deposits the requested money (admin).
+	ApproveDepositRequest(ctx context.Context, adminId string, id string) (DepositRequest, error)
+	// RejectDepositRequest refuses a pending request with a reason (admin).
+	RejectDepositRequest(ctx context.Context, adminId string, id string, reason string) (DepositRequest, error)
+	// ListDepositRequests returns one page of requests, newest first. Users
+	// pass their own id in the query; the admin may leave it empty.
+	ListDepositRequests(ctx context.Context, q DepositRequestQuery) (DepositRequestPage, error)
 	Withdraw(ctx context.Context, req MoneyRequest) error
 	// Transfer moves money from one of the caller's wallets to any other wallet.
 	Transfer(ctx context.Context, req MoneyRequest) error
@@ -111,35 +124,46 @@ func (s *service) Deposit(ctx context.Context, req MoneyRequest) error {
 	if !db.IsId(req.WalletId) {
 		return t7Error.WalletNotFound
 	}
-
 	return s.inTx(ctx, req, "deposit", m, func(tx db.Client) error {
-		before, err := lockOne(ctx, tx, req.WalletId, m.Currency)
-		if err != nil {
-			return err
-		}
-		if before.Add(m.Amount).GreaterThan(currency.MaxBalance) {
-			return t7Error.BalanceLimitExceeded
-		}
-		if err := tx.AddBalance(ctx, req.WalletId, m.Currency, m.Amount); err != nil {
-			return err
-		}
-		historyId := s.ids.Next()
-		entry := audit.Entry(req.UserId, audit.WalletDeposit, req.WalletId, map[string]any{
-			"currency": m.Currency, "amount": m.Amount.String(), "historyId": strconv.FormatInt(historyId, 10),
-		})
-		if err := tx.CreateAuditLog(ctx, entry); err != nil {
-			return err
-		}
-		return tx.CreateDepositHistory(ctx, models.DepositHistory{
-			Id:            historyId,
-			WalletId:      req.WalletId,
-			Currency:      m.Currency,
-			Amount:        m.Amount,
-			BalanceBefore: before,
-			BalanceAfter:  before.Add(m.Amount),
-			Note:          req.Note,
-		})
+		_, err := s.deposit(ctx, tx, req.UserId, req.WalletId, m, req.Note, nil)
+		return err
 	})
+}
+
+// deposit adds m to the wallet inside tx, with its history row and an audit
+// entry by actorId (extra goes into the entry's detail). It returns the
+// history id.
+func (s *service) deposit(ctx context.Context, tx db.Client, actorId, walletId string, m models.Money, note string, extra map[string]any) (int64, error) {
+	before, err := lockOne(ctx, tx, walletId, m.Currency)
+	if err != nil {
+		return 0, err
+	}
+	if before.Add(m.Amount).GreaterThan(currency.MaxBalance) {
+		return 0, t7Error.BalanceLimitExceeded
+	}
+	if err := tx.AddBalance(ctx, walletId, m.Currency, m.Amount); err != nil {
+		return 0, err
+	}
+	historyId := s.ids.Next()
+	detail := map[string]any{
+		"currency": m.Currency, "amount": m.Amount.String(), "historyId": strconv.FormatInt(historyId, 10),
+	}
+	for k, v := range extra {
+		detail[k] = v
+	}
+	if err := tx.CreateAuditLog(ctx, audit.Entry(actorId, audit.WalletDeposit, walletId, detail)); err != nil {
+		return 0, err
+	}
+	err = tx.CreateDepositHistory(ctx, models.DepositHistory{
+		Id:            historyId,
+		WalletId:      walletId,
+		Currency:      m.Currency,
+		Amount:        m.Amount,
+		BalanceBefore: before,
+		BalanceAfter:  before.Add(m.Amount),
+		Note:          note,
+	})
+	return historyId, err
 }
 
 func (s *service) Withdraw(ctx context.Context, req MoneyRequest) error {

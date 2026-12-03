@@ -564,6 +564,56 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+me.UserId, admin, nil), http.StatusBadRequest, own)
 	})
 
+	t.Run("deposit requests wait for the admin", func(t *testing.T) {
+		a.createUser(admin, "frank", true)
+		frank := a.login("frank", "pass-frank")
+		frankWallet := a.walletId(frank)
+
+		r := a.do(http.MethodPost, "/api/v1/wallets/"+frankWallet+"/deposit-requests", frank, map[string]interface{}{"currency": "usd", "amount": "40", "note": "ref 7"})
+		a.expect(r, http.StatusOK, 3000)
+		var req struct{ Id, Status string }
+		_ = json.Unmarshal(r.Data, &req)
+		if req.Status != "pending" || a.usd(frank, frankWallet) != "0" {
+			t.Fatalf("request = %s", r.Data)
+		}
+
+		// users can't review; the admin sees it in the pending list
+		a.expect(a.do(http.MethodPost, "/admin/v1/deposit-requests/"+req.Id+"/approve", frank, nil), http.StatusForbidden, code(t7Error.Forbidden))
+		r = a.do(http.MethodGet, "/admin/v1/deposit-requests?status=pending", admin, nil)
+		a.expect(r, http.StatusOK, 3000)
+		var pending []struct{ Id string }
+		_ = json.Unmarshal(r.Data, &pending)
+		if len(pending) != 1 || pending[0].Id != req.Id {
+			t.Fatalf("pending = %s", r.Data)
+		}
+
+		a.expect(a.do(http.MethodPost, "/admin/v1/deposit-requests/"+req.Id+"/approve", admin, nil), http.StatusOK, 3000)
+		if got := a.usd(frank, frankWallet); got != "40" {
+			t.Fatalf("balance after approval = %s", got)
+		}
+		a.expect(a.do(http.MethodPost, "/admin/v1/deposit-requests/"+req.Id+"/approve", admin, nil), http.StatusConflict, code(t7Error.DepositRequestNotPending))
+
+		// a rejection shows its reason to the user
+		r = a.do(http.MethodPost, "/api/v1/wallets/"+frankWallet+"/deposit-requests", frank, map[string]interface{}{"currency": "usd", "amount": 5})
+		_ = json.Unmarshal(r.Data, &req)
+		a.expect(a.do(http.MethodPost, "/admin/v1/deposit-requests/"+req.Id+"/reject", admin, map[string]string{"reason": "no transfer found"}), http.StatusOK, 3000)
+		r = a.do(http.MethodGet, "/api/v1/deposit-requests", frank, nil)
+		a.expect(r, http.StatusOK, 3000)
+		var mine []struct{ Status, ReviewNote string }
+		_ = json.Unmarshal(r.Data, &mine)
+		if len(mine) != 2 || mine[0].Status != "rejected" || mine[0].ReviewNote != "no transfer found" || mine[1].Status != "approved" {
+			t.Fatalf("frank's requests = %s", r.Data)
+		}
+
+		// cancel, and the reject body is optional
+		r = a.do(http.MethodPost, "/api/v1/wallets/"+frankWallet+"/deposit-requests", frank, map[string]interface{}{"currency": "usd", "amount": 5})
+		_ = json.Unmarshal(r.Data, &req)
+		a.expect(a.do(http.MethodPost, "/api/v1/deposit-requests/"+req.Id+"/cancel", frank, nil), http.StatusOK, 3000)
+		r = a.do(http.MethodPost, "/api/v1/wallets/"+frankWallet+"/deposit-requests", frank, map[string]interface{}{"currency": "usd", "amount": 5})
+		_ = json.Unmarshal(r.Data, &req)
+		a.expect(a.do(http.MethodPost, "/admin/v1/deposit-requests/"+req.Id+"/reject", admin, nil), http.StatusOK, 3000)
+	})
+
 	t.Run("admin actions are in the audit log", func(t *testing.T) {
 		a.createUser(admin, "dave", true)
 		dave := a.login("dave", "pass-dave")

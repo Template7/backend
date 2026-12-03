@@ -66,7 +66,7 @@ definitions:
       action:
         description: |-
           Action: user.create, user.delete, user.status, user.activate,
-          user.activationCode or wallet.deposit
+          user.activationCode, wallet.deposit or deposit.reject
         example: user.status
         type: string
       actorId:
@@ -82,7 +82,8 @@ definitions:
         example: 1235
         type: integer
       targetId:
-        description: TargetId is a user id, or a wallet id for wallet.deposit
+        description: TargetId is a user id, or a wallet id for wallet.deposit and
+          deposit.reject
         example: f47ac10b-58cc-0372-8567-0e02b2c3d479
         type: string
     type: object
@@ -172,6 +173,102 @@ definitions:
         type: string
       userId:
         example: f47ac10b-58cc-0372-8567-0e02b2c3d479
+        type: string
+    type: object
+  types.HttpDepositRequest:
+    properties:
+      amount:
+        example: "12.5"
+        type: string
+      createdAt:
+        description: unix ms
+        example: 1764682120000
+        type: integer
+      currency:
+        example: usd
+        type: string
+      depositHistoryId:
+        description: DepositHistoryId is the wallet history entry of an approved deposit
+        example: "1868470184529121290"
+        type: string
+      id:
+        example: "1868470184529121281"
+        type: string
+      note:
+        example: bank transfer ref 8812
+        type: string
+      reviewNote:
+        description: ReviewNote is the reason given for a rejection
+        example: no matching bank transfer
+        type: string
+      reviewedAt:
+        description: unix ms
+        example: 1764682120000
+        type: integer
+      reviewedBy:
+        description: ReviewedBy is the admin who approved or rejected it
+        example: 0190a000-0000-7000-8000-0000000ad818
+        type: string
+      status:
+        description: 'Status: pending, approved, rejected or cancelled'
+        example: pending
+        type: string
+      userId:
+        example: f47ac10b-58cc-0372-8567-0e02b2c3d479
+        type: string
+      walletId:
+        example: 4eb4a439-af97-46e4-8a0c-6d568281c43a
+        type: string
+    type: object
+  types.HttpDepositRequestListResp:
+    properties:
+      code:
+        example: 3000
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/types.HttpDepositRequest'
+        type: array
+      message:
+        example: ok
+        type: string
+      nextCursor:
+        description: NextCursor fetches the next (older) page (?cursor=); empty on
+          the last page.
+        example: "1868470184529121280"
+        type: string
+      requestId:
+        example: b8974256-1f17-477f-8638-c7ebbac656d7
+        type: string
+    type: object
+  types.HttpDepositRequestReq:
+    properties:
+      amount:
+        example: "12.50"
+        type: string
+      currency:
+        example: usd
+        type: string
+      note:
+        example: bank transfer ref 8812
+        maxLength: 255
+        type: string
+    required:
+    - amount
+    - currency
+    type: object
+  types.HttpDepositRequestResp:
+    properties:
+      code:
+        example: 3000
+        type: integer
+      data:
+        $ref: '#/definitions/types.HttpDepositRequest'
+      message:
+        example: ok
+        type: string
+      requestId:
+        example: b8974256-1f17-477f-8638-c7ebbac656d7
         type: string
     type: object
   types.HttpGetUserWalletsResp:
@@ -430,6 +527,13 @@ definitions:
         example: 0b25b3a8-2e85-452b-8d54-527f7e68a875
         type: string
     type: object
+  types.HttpRejectDepositRequestReq:
+    properties:
+      reason:
+        example: no matching bank transfer
+        maxLength: 255
+        type: string
+    type: object
   types.HttpRespBase:
     properties:
       code:
@@ -617,6 +721,108 @@ paths:
       security:
       - BearerAuth: []
       summary: List the audit log
+      tags:
+      - V1
+      - Admin
+  /admin/v1/deposit-requests:
+    get:
+      description: Use ?status=pending for the requests waiting for review.
+      parameters:
+      - description: pending, approved, rejected or cancelled
+        in: query
+        name: status
+        type: string
+      - description: only this user's requests
+        in: query
+        name: userId
+        type: string
+      - description: nextCursor of the previous page
+        in: query
+        name: cursor
+        type: string
+      - description: page size, 1-200 (default 50)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: newest first
+          schema:
+            $ref: '#/definitions/types.HttpDepositRequestListResp'
+      security:
+      - BearerAuth: []
+      summary: List deposit requests (admin)
+      tags:
+      - V1
+      - Admin
+  /admin/v1/deposit-requests/{requestId}/approve:
+    post:
+      description: Adds the money to the wallet now, with a history entry and an audit
+        entry.
+      parameters:
+      - description: Deposit request ID
+        in: path
+        name: requestId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: status approved
+          schema:
+            $ref: '#/definitions/types.HttpDepositRequestResp'
+        "400":
+          description: the balance would pass its maximum (code 1063)
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "404":
+          description: request not found (code 1066), or its wallet no longer exists
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "409":
+          description: already approved, rejected or cancelled (code 1067)
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Approve a deposit request (admin)
+      tags:
+      - V1
+      - Admin
+  /admin/v1/deposit-requests/{requestId}/reject:
+    post:
+      parameters:
+      - description: Deposit request ID
+        in: path
+        name: requestId
+        required: true
+        type: string
+      - description: Reason, shown to the user
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/types.HttpRejectDepositRequestReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: status rejected
+          schema:
+            $ref: '#/definitions/types.HttpDepositRequestResp'
+        "404":
+          description: request not found (code 1066)
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "409":
+          description: already approved, rejected or cancelled (code 1067)
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Reject a deposit request (admin)
       tags:
       - V1
       - Admin
@@ -854,6 +1060,64 @@ paths:
       tags:
       - V1
       - Admin
+  /api/v1/deposit-requests:
+    get:
+      parameters:
+      - description: pending, approved, rejected or cancelled
+        in: query
+        name: status
+        type: string
+      - description: nextCursor of the previous page
+        in: query
+        name: cursor
+        type: string
+      - description: page size, 1-200 (default 50)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: newest first
+          schema:
+            $ref: '#/definitions/types.HttpDepositRequestListResp'
+      security:
+      - BearerAuth: []
+      summary: List your deposit requests
+      tags:
+      - V1
+      - Wallet
+  /api/v1/deposit-requests/{requestId}/cancel:
+    post:
+      description: Only while it is pending.
+      parameters:
+      - description: Deposit request ID
+        in: path
+        name: requestId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: status cancelled
+          schema:
+            $ref: '#/definitions/types.HttpDepositRequestResp'
+        "404":
+          description: not found or not yours (code 1066)
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "409":
+          description: already approved, rejected or cancelled (code 1067)
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Cancel a deposit request
+      tags:
+      - V1
+      - Wallet
   /api/v1/login/native:
     post:
       parameters:
@@ -1154,6 +1418,47 @@ paths:
       security:
       - BearerAuth: []
       summary: Get wallet balance record
+      tags:
+      - V1
+      - Wallet
+  /api/v1/wallets/{walletId}/deposit-requests:
+    post:
+      description: Asks for money to be added to one of your wallets. Nothing moves
+        until the admin approves it; then it shows in the wallet history.
+      parameters:
+      - description: Wallet ID
+        in: path
+        name: walletId
+        required: true
+        type: string
+      - description: Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/types.HttpDepositRequestReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: the request, status pending
+          schema:
+            $ref: '#/definitions/types.HttpDepositRequestResp'
+        "400":
+          description: invalid body
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "404":
+          description: wallet not found or not yours
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "409":
+          description: too many requests waiting for approval (code 1065)
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Request a deposit
       tags:
       - V1
       - Wallet

@@ -138,3 +138,30 @@ type AuditLog struct {
 }
 
 func (AuditLog) TableName() string { return "audit_log" }
+
+// Deposit request statuses. Only a pending request can change, and only once.
+const (
+	DepositPending   = "pending"
+	DepositApproved  = "approved"
+	DepositRejected  = "rejected"
+	DepositCancelled = "cancelled" // by the user, or when the user is deleted
+)
+
+// DepositRequest is a user's request for money, waiting for the admin.
+type DepositRequest struct {
+	Id               int64 // snowflake id
+	UserId           string
+	WalletId         string
+	Currency         string
+	Amount           decimal.Decimal
+	Note             string
+	Status           string
+	ReviewedBy       *string
+	ReviewNote       string
+	ReviewedAt       *time.Time
+	DepositHistoryId *int64
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+func (DepositRequest) TableName() string { return "deposit_request" }

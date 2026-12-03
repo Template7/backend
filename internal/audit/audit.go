@@ -13,14 +13,15 @@ import (
 	"github.com/Template7/backend/internal/t7Error"
 )
 
-// Actions. TargetId is a user id, except for WalletDeposit (a wallet id).
+// Actions. TargetId is a user id, except for WalletDeposit and DepositReject (a wallet id).
 const (
 	UserCreate         = "user.create"
 	UserDelete         = "user.delete"
 	UserStatus         = "user.status"
 	UserActivate       = "user.activate"
 	UserActivationCode = "user.activationCode" // a new code was issued
-	WalletDeposit      = "wallet.deposit"
+	WalletDeposit      = "wallet.deposit"      // detail.depositRequestId if it approved a request
+	DepositReject      = "deposit.reject"      // target: the request's wallet
 )
 
 // SystemActor is the actor of changes no admin made (bootstrap scripts, tests).
