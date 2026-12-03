@@ -17,6 +17,27 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # tests run against real PostgreSQL and Redis (dbtest / cache tests read these)
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      T7_TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+      T7_TEST_REDIS_ADDR: localhost:6379
     steps:
       - uses: actions/checkout@v7
 

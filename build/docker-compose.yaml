@@ -1,3 +1,5 @@
+# Local stack: backend + PostgreSQL + Redis.
+#   T7_AUTH_JWTSECRET=$(openssl rand -hex 32) docker compose -f build/docker-compose.yaml up --build
 services:
   backend:
     build:
@@ -6,16 +8,46 @@ services:
       args:
         COMMIT_HASH: ${COMMIT_HASH:-unknown} # make image sets it from git
     image: allensyk/template7-backend:${IMAGE_TAG:-latest}
-    container_name: backend
     ports:
       - "8080:8080"
+      - "127.0.0.1:9090:9090" # metrics, local only
     environment:
+      T7_ENV: dev
+      T7_LOG_FORMAT: console
       T7_AUTH_JWTSECRET: ${T7_AUTH_JWTSECRET:?set T7_AUTH_JWTSECRET (openssl rand -hex 32)}
-      T7_DB_SQL_PASSWORD: ${T7_DB_SQL_PASSWORD:-}
-      T7_CACHE_PASSWORD: ${T7_CACHE_PASSWORD:-}
-    # the image ships config/ from the repo; uncomment to use a local copy instead
-    # volumes:
-    #   - type: bind
-    #     source: ../config
-    #     target: /backend/config
-    #     read_only: true
+      T7_DB_POSTGRES_HOST: postgres
+      T7_DB_POSTGRES_PASSWORD: template7
+      T7_CACHE_HOST: redis:6379
+      T7_SERVICE_NODEID: "0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: template7
+      POSTGRES_PASSWORD: template7
+      POSTGRES_DB: template7
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "template7"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:

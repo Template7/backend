@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Template7/backend/internal/db/dbtest"
+	"github.com/Template7/backend/internal/idgen"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/common/logger"
 	"github.com/Template7/common/models"
@@ -25,7 +27,8 @@ func setup(t *testing.T) (Service, *gorm.DB) {
 	client, core := dbtest.New(t)
 	dbtest.SeedUser(t, core, "alice", "wallet-alice", 100)
 	dbtest.SeedUser(t, core, "bob", "wallet-bob", 5)
-	return New(client, logger.New("error", "console", "test")), core
+	ids, _ := idgen.New(0)
+	return New(client, ids, logger.New("error", "console", "test")), core
 }
 
 func wantCode(t *testing.T, err error, want *t7Error.Error) {
@@ -275,4 +278,59 @@ func TestGetBalanceHistory_Pages(t *testing.T) {
 
 	_, err = s.GetBalanceHistory(ctx, "alice", "wallet-alice", HistoryQuery{Cursor: "abc"})
 	wantCode(t, err, t7Error.InvalidBody)
+}
+
+func TestConcurrentTransfers_NoDeadlockNoLostUpdate(t *testing.T) {
+	s, core := setup(t)
+	// bob starts with 5: top up so neither side can run out mid-test
+	if err := s.Deposit(ctx, dep("bob", "wallet-bob", "100")); err != nil {
+		t.Fatal(err)
+	}
+	// both directions at once: lock ordering must prevent deadlocks, row locks
+	// must prevent lost updates
+	const each = 20
+	errs := make(chan error, 2*each)
+	var wg sync.WaitGroup
+	for i := 0; i < each; i++ {
+		wg.Add(2)
+		go func() { defer wg.Done(); errs <- s.Transfer(ctx, xfer("alice", "wallet-alice", "wallet-bob", "1")) }()
+		go func() { defer wg.Done(); errs <- s.Transfer(ctx, xfer("bob", "wallet-bob", "wallet-alice", "1")) }()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("transfer failed: %v", err)
+		}
+	}
+	a, b := usd(t, core, "wallet-alice"), usd(t, core, "wallet-bob")
+	if !a.Equal(decimal.NewFromInt(100)) || !b.Equal(decimal.NewFromInt(105)) {
+		t.Fatalf("balances %s / %s, want 100 / 105", a, b)
+	}
+	if n := dbtest.Count(t, core, &models.TransferHistory{}); n != 2*each {
+		t.Fatalf("history rows = %d, want %d", n, 2*each)
+	}
+}
+
+func TestConcurrentWithdrawals_NeverOverdraw(t *testing.T) {
+	s, core := setup(t)
+	// alice has 100: of 30 concurrent withdrawals of 5, exactly 20 may succeed
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ok := 0
+	for i := 0; i < 30; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if s.Withdraw(ctx, dep("alice", "wallet-alice", "5")) == nil {
+				mu.Lock()
+				ok++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if b := usd(t, core, "wallet-alice"); ok != 20 || !b.IsZero() {
+		t.Fatalf("%d withdrawals succeeded, balance %s; want 20 and 0", ok, b)
+	}
 }

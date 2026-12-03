@@ -54,7 +54,7 @@ type UserTokenClaims struct {
 
 type service struct {
 	core       *casbin.SyncedEnforcer
-	jwtSecret  []byte
+	keys       signingKeys
 	db         db.UserRepo
 	cache      cache.Interface
 	limits     loginLimits
@@ -90,13 +90,18 @@ type loginLimits struct {
 
 // New builds the auth service. watcher may be nil (single instance, tests).
 func New(db db.Client, dbCore *gorm.DB, cache cache.Interface, watcher persist.Watcher, log *logger.Logger, cfg *config.Config) Auth {
-	if len(cfg.Auth.JwtSecret) < minJwtSecretLen {
-		log.With("minLength", minJwtSecretLen).Panic("jwt secret missing or too short, set auth.jwtSecret / T7_AUTH_JWTSECRET")
+	keys, err := newSigningKeys(cfg.Auth.JwtSecret, cfg.Auth.JwtPreviousSecrets)
+	if err != nil {
+		log.WithError(err).Panic("invalid jwt secrets: set auth.jwtSecret / T7_AUTH_JWTSECRET")
 	}
 
-	adapter, err := gormadapter.NewAdapterByDB(dbCore)
+	// the casbin_rule table comes from the migrations; the adapter must not
+	// migrate it (replicas starting together would race)
+	adapterDb := dbCore.Session(&gorm.Session{NewDB: true})
+	gormadapter.TurnOffAutoMigrate(adapterDb)
+	adapter, err := gormadapter.NewAdapterByDB(adapterDb)
 	if err != nil {
-		log.WithError(err).Panic("fail to new mysql adapter")
+		log.WithError(err).Panic("fail to create casbin adapter")
 	}
 
 	// synced: requests enforce concurrently while roles are added and the watcher reloads
@@ -113,13 +118,13 @@ func New(db db.Client, dbCore *gorm.DB, cache cache.Interface, watcher persist.W
 	})
 
 	s := &service{
-		core:      e,
-		jwtSecret: []byte(cfg.Auth.JwtSecret),
-		db:        db,
-		cache:     cache,
-		limits:    newLoginLimits(cfg),
-		ttl:       newTokenTtls(cfg),
-		log:       log.WithService("auth"),
+		core:   e,
+		keys:   keys,
+		db:     db,
+		cache:  cache,
+		limits: newLoginLimits(cfg),
+		ttl:    newTokenTtls(cfg),
+		log:    log.WithService("auth"),
 	}
 
 	if watcher != nil {
@@ -138,6 +143,11 @@ func New(db db.Client, dbCore *gorm.DB, cache cache.Interface, watcher persist.W
 
 	s.log.Debug("auth service initialized")
 	return s
+}
+
+// CheckPassword reports whether password matches the stored bcrypt hash.
+func CheckPassword(hash, password string) bool {
+	return checkPasswordHash(password, hash)
 }
 
 // HashPassword returns the bcrypt hash to store for a new password.

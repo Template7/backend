@@ -59,6 +59,9 @@ func TestAddBalance_UnknownWalletIsNotFound(t *testing.T) {
 
 func TestCreateWallet_CreatesZeroBalances(t *testing.T) {
 	c, core := dbtest.New(t)
+	if err := c.CreateUser(ctx, models.User{Id: "u1", Username: "u1", Password: "x"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.CreateWallet(ctx, models.Wallet{Id: "w1", UserId: "u1"}, dbtest.Currencies); err != nil {
 		t.Fatal(err)
 	}
@@ -103,5 +106,27 @@ func TestDeleteUser_NotFound(t *testing.T) {
 	c, _ := dbtest.New(t)
 	if err := c.DeleteUser(ctx, "nobody"); !db.IsNotFound(err) {
 		t.Fatalf("want not found, got %v", err)
+	}
+}
+
+func TestMigrate_IsIdempotent(t *testing.T) {
+	if !dbtest.IsPostgres() {
+		t.Skip("migrations are PostgreSQL only")
+	}
+	_, core := dbtest.New(t) // already migrated
+	applied, err := db.Migrate(ctx, core)
+	if err != nil || len(applied) != 0 {
+		t.Fatalf("second run applied %v, %v; want nothing", applied, err)
+	}
+}
+
+func TestBalanceCantGoNegative(t *testing.T) {
+	if !dbtest.IsPostgres() {
+		t.Skip("CHECK constraint is in the PostgreSQL migrations")
+	}
+	c, core := dbtest.New(t)
+	dbtest.SeedUser(t, core, "u1", "w1", 5)
+	if err := c.AddBalance(ctx, "w1", "usd", decimal.NewFromInt(-6)); err == nil {
+		t.Fatal("balance went negative")
 	}
 }

@@ -31,6 +31,11 @@ func HelloPage(c *gin.Context) {
 	})
 }
 
+// NoRoute answers unknown paths with the usual JSON error envelope.
+func NoRoute(c *gin.Context) {
+	response.Error(c, t7Error.RouteNotFound)
+}
+
 const readinessTimeout = 2 * time.Second
 
 type HealthController struct {

@@ -61,6 +61,10 @@ func TestCodesAreStable(t *testing.T) {
 		TooManyAttempts:     1050,
 		InvalidRefreshToken: 1054,
 		SessionEnded:        1055,
+		WrongPassword:       1056,
+		TooManyRequests:     1057,
+		PayloadTooLarge:     1058,
+		RouteNotFound:       1059,
 	}
 	for e, want := range cases {
 		if e.Code != want {

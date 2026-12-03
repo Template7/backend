@@ -32,7 +32,7 @@ const (
 // @securityDefinitions.apikey BearerAuth
 // @in header
 // @name Authorization
-// @description "Bearer <token>" (a bare token is accepted too)
+// @description "Bearer <access token>"
 
 // schemes http
 func main() {
@@ -50,6 +50,21 @@ func main() {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	go app.CleanIdempotencyKeys(ctx)
+
+	// metrics on their own listener, so they stay off the public port
+	var metricsSrv *http.Server
+	if port := app.config.Service.MetricsPort; port > 0 {
+		metricsSrv = &http.Server{
+			Addr:              fmt.Sprintf(":%d", port),
+			Handler:           MetricsHandler(),
+			ReadHeaderTimeout: readHeaderTimeout,
+		}
+		go func() {
+			if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				app.Log.WithError(err).Error("metrics server stopped")
+			}
+		}()
+	}
 
 	go func() {
 		app.Log.With("port", app.config.Service.Port).Info("server started")
@@ -69,6 +84,9 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		app.Log.WithError(err).Panic("fail to shutdown server")
+	}
+	if metricsSrv != nil {
+		_ = metricsSrv.Shutdown(shutdownCtx)
 	}
 
 	app.Log.Info("server exited properly")

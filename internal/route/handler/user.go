@@ -77,7 +77,7 @@ func (u *UserController) GetUserInfo(c *gin.Context) {
 func (u *UserController) CreateUser(c *gin.Context) {
 	var req types.HttpCreateUserReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
+		response.BindError(c, err)
 		return
 	}
 
@@ -134,7 +134,7 @@ func (u *UserController) ReissueActivationCode(c *gin.Context) {
 func (u *UserController) ActivateUser(c *gin.Context) {
 	var req types.HttpActivateUserReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
+		response.BindError(c, err)
 		return
 	}
 
@@ -162,7 +162,7 @@ func (u *UserController) ActivateUser(c *gin.Context) {
 func (u *UserController) UpdateUser(c *gin.Context) {
 	var req types.HttpUpdateUserInfoReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
+		response.BindError(c, err)
 		return
 	}
 	userId, ok := currentUserId(c)

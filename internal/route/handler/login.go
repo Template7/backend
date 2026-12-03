@@ -31,7 +31,7 @@ func NewAuthController(service auth.Auth) *AuthController {
 func (a *AuthController) NativeLogin(c *gin.Context) {
 	var req types.HttpLoginReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
+		response.BindError(c, err)
 		return
 	}
 
@@ -58,7 +58,7 @@ func (a *AuthController) NativeLogin(c *gin.Context) {
 func (a *AuthController) Refresh(c *gin.Context) {
 	var req types.HttpRefreshReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
+		response.BindError(c, err)
 		return
 	}
 	tokens, err := a.service.Refresh(c.Request.Context(), req.RefreshToken)

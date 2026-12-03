@@ -21,17 +21,22 @@ import (
 // Token flow
 //
 //   - Login creates a session (sid) in Redis and returns a short-lived access
-//     token (JWT with jti and sid) and a refresh token "<sid>.<secret>".
-//   - Most routes only verify the access token's signature and expiry: no Redis
-//     lookup. A logged-out access token keeps working on them until it expires
-//     (accessTokenTtl, 10 minutes by default).
+//     token (JWT with jti and sid, signed with the current key, kid in the header)
+//     and a refresh token "<sid>.<secret>".
+//   - Most routes only verify the access token: no Redis lookup. A logged-out
+//     access token keeps working on them until it expires (10 minutes default).
 //   - Sensitive routes also call CheckSession, so a logged-out session can't move
-//     money or use admin routes even with an unexpired access token.
-//   - Refresh rotates: each refresh token works once and returns a new pair. A
-//     replayed (already rotated) refresh token ends the session, since it means
-//     the token was copied.
-//   - Logout deletes the session: its refresh token stops working at once, its
-//     access tokens on sensitive routes at once and elsewhere at expiry.
+//     money, change the account or use admin routes.
+//   - Refresh rotates: each refresh token works once and returns a new pair. The
+//     successor secret is derived from the old one (HMAC), so a retry within
+//     refreshGrace (lost response, two tabs refreshing at once) gets the same new
+//     refresh token instead of looking like a replay. A replay after that ends the
+//     session, since it means the token was copied.
+//   - Logout deletes the session; LogoutAll deletes all of a user's sessions.
+
+// refreshGrace: how long after a rotation the previous refresh token may be
+// presented again (and get the same successor).
+const refreshGrace = 30 * time.Second
 
 // Tokens is what login and refresh return.
 type Tokens struct {
@@ -41,12 +46,15 @@ type Tokens struct {
 	RefreshExpiresIn time.Duration
 }
 
-// ParseToken verifies the access token's signature and expiry. It does not look
-// at the session; see CheckSession.
+// ParseToken verifies the access token's signature, issuer, audience and expiry.
+// It does not look at the session; see CheckSession.
 func (s *service) ParseToken(_ context.Context, token string) (*UserTokenClaims, error) {
-	tk, err := jwt.ParseWithClaims(token, &UserTokenClaims{}, func(token *jwt.Token) (interface{}, error) {
-		return s.jwtSecret, nil
-	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
+	tk, err := jwt.ParseWithClaims(token, &UserTokenClaims{}, s.verificationKey,
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuer(tokenIssuer),
+		jwt.WithAudience(tokenAudience),
+	)
 	if err != nil {
 		return nil, t7Error.InvalidToken.WithDetail(err.Error())
 	}
@@ -56,6 +64,16 @@ func (s *service) ParseToken(_ context.Context, token string) (*UserTokenClaims,
 		return nil, t7Error.TokenAssertionFail
 	}
 	return claims, nil
+}
+
+// verificationKey picks the secret named by the token's kid.
+func (s *service) verificationKey(t *jwt.Token) (interface{}, error) {
+	kid, _ := t.Header["kid"].(string)
+	key, ok := s.keys.verify[kid]
+	if !ok {
+		return nil, errors.New("unknown signing key")
+	}
+	return key, nil
 }
 
 // CheckSession reports SessionEnded if the token's session was logged out or
@@ -77,36 +95,31 @@ func (s *service) CheckSession(ctx context.Context, claims *UserTokenClaims) err
 // startSession creates a session for the user and returns its first token pair.
 func (s *service) startSession(ctx context.Context, userId string, role v1.Role, status v1.AccountStatus) (Tokens, error) {
 	sid := uuid.NewString()
-	secret, hash, err := newRefreshSecret()
+	secret, err := randomSecret()
 	if err != nil {
 		return Tokens{}, err
 	}
-	if err := s.cache.CreateSession(ctx, sid, userId, hash, s.ttl.refresh); err != nil {
+	if err := s.cache.CreateSession(ctx, sid, userId, hashSecret(secret), s.ttl.refresh); err != nil {
 		return Tokens{}, t7Error.RedisOperationFail.WithDetail(err.Error())
 	}
 	return s.tokens(sid, secret, userId, role, status)
 }
 
-// Refresh exchanges a refresh token for a new pair. The user must still exist and
-// not be blocked; the new access token carries the current role.
+// Refresh exchanges a refresh token for a new pair. Everything that can fail is
+// checked before the token is rotated, so a failed refresh can be retried with
+// the same token. The user must still exist and not be blocked; the new access
+// token carries the current role.
 func (s *service) Refresh(ctx context.Context, refreshToken string) (Tokens, error) {
 	sid, secret, ok := strings.Cut(refreshToken, ".")
 	if !ok || sid == "" || secret == "" {
 		return Tokens{}, t7Error.InvalidRefreshToken.WithDetail("malformed")
 	}
-	newSecret, newHash, err := newRefreshSecret()
-	if err != nil {
-		return Tokens{}, err
-	}
 
-	userId, err := s.cache.RotateSession(ctx, sid, hashSecret(secret), newHash, s.ttl.refresh)
-	switch {
-	case errors.Is(err, cache.ErrRefreshReused):
-		s.log.WithContext(ctx).With("sid", sid).Warn("refresh token replayed, session ended")
-		return Tokens{}, t7Error.InvalidRefreshToken.WithDetail("reused; session ended")
-	case errors.Is(err, cache.ErrSessionNotFound):
+	userId, err := s.cache.GetSessionUser(ctx, sid)
+	if errors.Is(err, cache.ErrSessionNotFound) {
 		return Tokens{}, t7Error.InvalidRefreshToken.WithDetail("no session")
-	case err != nil:
+	}
+	if err != nil {
 		return Tokens{}, t7Error.RedisOperationFail.WithDetail(err.Error())
 	}
 
@@ -123,6 +136,22 @@ func (s *service) Refresh(ctx context.Context, refreshToken string) (Tokens, err
 	if err != nil {
 		return Tokens{}, err
 	}
+
+	oldHash := hashSecret(secret)
+	newSecret := s.deriveRefreshSecret(sid, oldHash)
+	res, err := s.cache.RotateSession(ctx, sid, userId, oldHash, hashSecret(newSecret), s.ttl.refresh, refreshGrace)
+	switch {
+	case errors.Is(err, cache.ErrRefreshReused):
+		s.log.WithContext(ctx).With("sid", sid).With("userId", userId).Warn("refresh token replayed, session ended")
+		return Tokens{}, t7Error.InvalidRefreshToken.WithDetail("reused; session ended")
+	case errors.Is(err, cache.ErrSessionNotFound):
+		return Tokens{}, t7Error.InvalidRefreshToken.WithDetail("no session")
+	case err != nil:
+		return Tokens{}, t7Error.RedisOperationFail.WithDetail(err.Error())
+	}
+	if res == cache.RetriedInGrace {
+		s.log.WithContext(ctx).With("sid", sid).Info("refresh retried within grace period")
+	}
 	return s.tokens(sid, newSecret, userId, role, user.Status)
 }
 
@@ -135,6 +164,15 @@ func (s *service) Logout(ctx context.Context, claims *UserTokenClaims) error {
 		return t7Error.RedisOperationFail.WithDetail(err.Error())
 	}
 	return nil
+}
+
+// LogoutAll ends every session of the user except keepSid (may be empty).
+func (s *service) LogoutAll(ctx context.Context, userId string, keepSid string) (int, error) {
+	n, err := s.cache.DeleteUserSessions(ctx, userId, keepSid)
+	if err != nil {
+		return n, t7Error.RedisOperationFail.WithDetail(err.Error())
+	}
+	return n, nil
 }
 
 func (s *service) endSession(ctx context.Context, sid string) {
@@ -156,13 +194,15 @@ func (s *service) tokens(sid, refreshSecret, userId string, role v1.Role, status
 	}, nil
 }
 
-// genAccessToken signs an access token. Role and status are informational only;
-// the middleware always checks the current values.
+// genAccessToken signs an access token with the current key. Role and status are
+// informational only; the middleware always checks the current values.
 func (s *service) genAccessToken(sid, userId string, role v1.Role, status v1.AccountStatus) (string, error) {
 	now := time.Now()
 	claims := UserTokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        uuid.NewString(),
+			Issuer:    tokenIssuer,
+			Audience:  jwt.ClaimStrings{tokenAudience},
 			ExpiresAt: jwt.NewNumericDate(now.Add(s.ttl.access)),
 			IssuedAt:  jwt.NewNumericDate(now),
 		},
@@ -172,21 +212,29 @@ func (s *service) genAccessToken(sid, userId string, role v1.Role, status v1.Acc
 		Status: int(status),
 	}
 
-	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, &claims).SignedString(s.jwtSecret)
+	tk := jwt.NewWithClaims(jwt.SigningMethodHS256, &claims)
+	tk.Header["kid"] = s.keys.currentKid
+	signed, err := tk.SignedString(s.keys.current)
 	if err != nil {
 		return "", t7Error.TokenSignFail.WithDetail(err.Error())
 	}
 	return signed, nil
 }
 
-// newRefreshSecret returns 256 random bits and their hash; only the hash is stored.
-func newRefreshSecret() (secret, hash string, err error) {
+// deriveRefreshSecret is the successor of the refresh token whose hash is
+// oldHash. Deterministic, so a retry gets the same successor; unguessable
+// without the server key. Only hashes are stored.
+func (s *service) deriveRefreshSecret(sid, oldHash string) string {
+	return base64.RawURLEncoding.EncodeToString(hmacSha256(s.keys.refresh, []byte(sid+":"+oldHash)))
+}
+
+// randomSecret returns 256 random bits for a session's first refresh token.
+func randomSecret() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return "", "", t7Error.TokenSignFail.WithDetail(err.Error())
+		return "", t7Error.TokenSignFail.WithDetail(err.Error())
 	}
-	secret = base64.RawURLEncoding.EncodeToString(b)
-	return secret, hashSecret(secret), nil
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 func hashSecret(secret string) string {

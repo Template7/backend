@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/Template7/common/logger"
 	"github.com/casbin/casbin/v3/persist"
@@ -80,9 +81,21 @@ func (w *redisWatcher) SetUpdateCallback(cb func(string)) error {
 	return nil
 }
 
+// publishTimeout bounds Update: casbin calls it while holding the enforcer lock,
+// so a hanging Redis must not stall every permission check.
+const publishTimeout = 2 * time.Second
+
 // Update is called by casbin after every policy change made by this instance.
+// It never fails: casbin would report the (already saved) change as failed, and
+// callers would undo it. A missed notice is covered by the reload-on-missing-role
+// fallback and by the next change.
 func (w *redisWatcher) Update() error {
-	return w.core.Publish(context.Background(), policyChannel, w.instanceId).Err()
+	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
+	defer cancel()
+	if err := w.core.Publish(ctx, policyChannel, w.instanceId).Err(); err != nil {
+		w.log.WithError(err).Error("fail to notify other instances of a policy change")
+	}
+	return nil
 }
 
 func (w *redisWatcher) Close() {

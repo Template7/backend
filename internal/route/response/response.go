@@ -3,6 +3,7 @@
 package response
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/Template7/backend/api/types"
@@ -76,4 +77,15 @@ func Error(c *gin.Context, err error) {
 // BadRequest aborts with InvalidBody; detail is logged but not returned.
 func BadRequest(c *gin.Context, detail string) {
 	Error(c, t7Error.InvalidBody.WithDetail(detail))
+}
+
+// BindError aborts for a failed request bind: 413 if the body was over the size
+// limit, otherwise 400 InvalidBody.
+func BindError(c *gin.Context, err error) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		Error(c, t7Error.PayloadTooLarge)
+		return
+	}
+	BadRequest(c, err.Error())
 }

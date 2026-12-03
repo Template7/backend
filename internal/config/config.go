@@ -1,34 +1,48 @@
 package config
 
 import (
-	"github.com/spf13/viper"
 	"log"
 	"strings"
+
+	"github.com/spf13/viper"
 )
 
 const (
 	configPath = "config"
 
-	// envPrefix: any config key can be overridden by an env var,
-	// e.g. db.sql.password -> T7_DB_SQL_PASSWORD, auth.jwtSecret -> T7_AUTH_JWTSECRET
+	// envPrefix: any config key in config.yaml can be overridden by an env var,
+	// e.g. db.postgres.password -> T7_DB_POSTGRES_PASSWORD, auth.jwtSecret -> T7_AUTH_JWTSECRET
 	envPrefix = "T7"
 )
 
 type Config struct {
-	Env     string
+	Env     string // prod (default) | dev: dev serves Swagger
 	Service struct {
 		Port int
+		// MetricsPort serves /metrics on its own listener so it stays off the
+		// public port; 0 disables it.
+		MetricsPort int
 		// TrustedProxies are the proxy/load balancer addresses (IPs or CIDRs) whose
 		// X-Forwarded-For header is believed. Empty: use the connection's address.
 		TrustedProxies []string
+		// NodeId (0-1023) makes this instance's snowflake ids unique; give every
+		// replica its own. -1: derive it from the hostname's StatefulSet ordinal.
+		NodeId int
+		// MaxBodyBytes caps request bodies (default 1 MiB).
+		MaxBodyBytes int64
 	}
 	Log struct {
 		Format string // json(default) | console
-		Level  string // debug(default) | info | warn | error
+		Level  string // info(default) | debug | warn | error
 	}
 	Auth struct {
 		RbacModelPath string
-		JwtSecret     string
+		// JwtSecret signs new access tokens.
+		JwtSecret string
+		// JwtPreviousSecrets still verify tokens (and nothing else), so the signing
+		// secret can be rotated without logging everyone out: move the old secret
+		// here, and remove it once its tokens expired (access token lifetime).
+		JwtPreviousSecrets []string
 		// AccessTokenTtlMinutes: lifetime of access tokens (default 10). Most routes
 		// only verify the signature, so a logged-out access token keeps working on
 		// them until it expires.
@@ -43,17 +57,25 @@ type Config struct {
 			WindowMinutes      int
 		}
 	}
+	// RateLimit: requests per minute; 0 uses the default.
+	RateLimit struct {
+		MoneyPerUser   int // deposit, withdraw, transfer (default 60)
+		RefreshPerIp   int // token refresh (default 60)
+		AccountPerUser int // password and profile changes (default 20)
+	}
 	Db struct {
-		Sql struct {
-			Db         string
-			Host       string
-			Port       int
-			Username   string
-			Password   string
-			Connection struct {
-				Min int
-				Max int
-			}
+		Postgres struct {
+			Host     string
+			Port     int
+			User     string
+			Password string
+			Name     string
+			SslMode  string // disable | require | verify-full ...
+			MaxConns int
+			MinConns int // idle connections kept open
+			// MigrateOnStart applies pending migrations at startup (under an advisory
+			// lock, so concurrent replicas are safe).
+			MigrateOnStart bool
 		}
 	}
 	Cache struct {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"time"
 
@@ -48,49 +49,60 @@ func (a *App) SetupRoutes() *gin.Engine {
 		a.Log.WithError(err).Panic("invalid service.trustedProxies")
 	}
 	m := a.middlewareController
-	a.route.Use(m.Request, m.AccessLog, m.RecoverMiddleware)
+	a.route.Use(m.Request, m.AccessLog, m.RecoverMiddleware, m.LimitBody)
 
+	a.route.NoRoute(handler.NoRoute)
 	a.route.GET("", handler.HelloPage)
 	a.route.GET("/healthz", a.healthController.Live)
 	a.route.GET("/readyz", a.healthController.Ready)
-	// keep /metrics internal: don't route it through the public ingress
-	a.route.GET("/metrics", gin.WrapH(promhttp.Handler()))
+
+	rl := a.config.RateLimit
+	moneyLimit := m.RateLimit("money", orDefault(rl.MoneyPerUser, 60), middleware.ByUser)
+	accountLimit := m.RateLimit("account", orDefault(rl.AccountPerUser, 20), middleware.ByUser)
+	refreshLimit := m.RateLimit("refresh", orDefault(rl.RefreshPerIp, 60), middleware.ByIp)
 
 	apiV1 := a.route.Group("/api/v1")
 
-	// login
+	// login (public)
 	login := apiV1.Group("/login")
-	login.POST("/native", a.authController.NativeLogin)
-	login.POST("/refresh", a.authController.Refresh)
+	login.POST("/native", a.authController.NativeLogin) // limited by failed-attempt counting
+	login.POST("/refresh", refreshLimit, a.authController.Refresh)
 
+	// Everything below needs a valid access token. Routes with m.ActiveSession
+	// also need a live session (one Redis lookup), so logout takes effect on them
+	// at once: money, account changes, admin. Other routes accept the token until
+	// it expires.
 	apiV1.Use(m.AuthToken, m.Permission)
 
 	apiV1.POST("/logout", a.authController.Logout)
+	apiV1.POST("/logout/all", m.ActiveSession, a.authController.LogoutAll)
 
 	// user
 	user := apiV1.Group("/user")
 	user.GET("/info", m.CheckAccountStatusInitialized, a.userController.GetUserInfo)
 	user.GET("/wallets", m.CheckAccountStatusInitialized, a.walletController.GetUserWallets)
-	user.PUT("/info", m.CheckAccountStatusActivated, a.userController.UpdateUser)
+	user.PUT("/info", m.CheckAccountStatusActivated, m.ActiveSession, accountLimit, a.userController.UpdateUser)
+	user.PUT("/password", m.CheckAccountStatusInitialized, m.ActiveSession, accountLimit, a.userController.ChangePassword)
 
 	// wallet (ownership is checked by the wallet service)
 	wallet := apiV1.Group("/wallets/:walletId")
 	wallet.GET("", m.CheckAccountStatusInitialized, a.walletController.GetWallet)
-	// money moves only with a live session (one Redis lookup); reads accept any
-	// unexpired access token
-	wallet.POST("/deposit", m.CheckAccountStatusActivated, m.ActiveSession, a.walletController.Deposit)
-	wallet.POST("/withdraw", m.CheckAccountStatusActivated, m.ActiveSession, a.walletController.Withdraw)
+	wallet.POST("/deposit", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.Deposit)
+	wallet.POST("/withdraw", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.Withdraw)
 	wallet.GET("/history", m.CheckAccountStatusActivated, a.walletController.GetWalletBalanceHistory)
 	wallet.GET("/currencies/:currency/history", m.CheckAccountStatusActivated, a.walletController.GetWalletBalanceHistoryByCurrency)
 
 	// transfer
-	transfer := apiV1.Group("/transfer", m.CheckAccountStatusActivated, m.ActiveSession)
+	transfer := apiV1.Group("/transfer", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit)
 	transfer.POST("", a.walletController.Transfer)
 
 	// admin
 	adminV1 := a.route.Group("/admin/v1", m.AuthToken, m.ActiveSession, m.Permission)
+	adminV1.GET("/users", a.userController.ListUsers)
 	adminV1.POST("/user", a.userController.CreateUser)
 	adminV1.DELETE("/users/:userId", a.userController.DeleteUser)
+	adminV1.PUT("/users/:userId/status", a.userController.SetUserStatus)
+	adminV1.PUT("/users/:userId/role", a.userController.SetUserRole)
 	adminV1.POST("/users/:userId/activate", a.userController.ActivateUser)
 	adminV1.POST("/users/:userId/activation-code", a.userController.ReissueActivationCode)
 
@@ -105,6 +117,18 @@ func (a *App) SetupRoutes() *gin.Engine {
 	}
 
 	return a.route
+}
+
+func orDefault(v, def int) int {
+	if v > 0 {
+		return v
+	}
+	return def
+}
+
+// MetricsHandler serves Prometheus metrics; main runs it on its own port.
+func MetricsHandler() http.Handler {
+	return promhttp.Handler()
 }
 
 // userRules lists the routes the user role may call: everything under /api/v1

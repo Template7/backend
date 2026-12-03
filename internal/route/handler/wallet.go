@@ -89,7 +89,7 @@ func (w *WalletController) GetWallet(c *gin.Context) {
 func (w *WalletController) Deposit(c *gin.Context) {
 	var req types.HttpWalletDepositReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
+		response.BindError(c, err)
 		return
 	}
 	mr, ok := moneyRequest(c, c.Param("walletId"), "", req.Currency, req.Amount.String(), req.Note)
@@ -120,7 +120,7 @@ func (w *WalletController) Deposit(c *gin.Context) {
 func (w *WalletController) Withdraw(c *gin.Context) {
 	var req types.HttpWalletWithdrawReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
+		response.BindError(c, err)
 		return
 	}
 	mr, ok := moneyRequest(c, c.Param("walletId"), "", req.Currency, req.Amount.String(), req.Note)
@@ -151,7 +151,7 @@ func (w *WalletController) Withdraw(c *gin.Context) {
 func (w *WalletController) Transfer(c *gin.Context) {
 	var req types.HttpTransferMoneyReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
+		response.BindError(c, err)
 		return
 	}
 	mr, ok := moneyRequest(c, req.FromWalletId, req.ToWalletId, req.Currency, req.Amount.String(), req.Note)

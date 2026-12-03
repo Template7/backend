@@ -91,3 +91,48 @@ type HttpReissueActivationCodeResp struct {
 type HttpReissueActivationCodeRespData struct {
 	ActivationCode string `json:"activationCode" example:"0b25b3a8-2e85-452b-8d54-527f7e68a875"`
 }
+
+type HttpChangePasswordReq struct {
+	CurrentPassword string `json:"currentPassword" binding:"required,max=72" example:"old-password"`
+	// 8 to 72 bytes
+	NewPassword string `json:"newPassword" binding:"required,min=8,max=72" example:"new-password"`
+}
+
+type HttpLogoutAllResp struct {
+	HttpRespBase
+	Data HttpLogoutAllRespData `json:"data"`
+}
+
+type HttpLogoutAllRespData struct {
+	EndedSessions int `json:"endedSessions" example:"3"`
+}
+
+type HttpSetUserStatusReq struct {
+	Status string `json:"status" binding:"required,oneof=blocked initialized activated" example:"blocked"`
+}
+
+type HttpSetUserRoleReq struct {
+	Role string `json:"role" binding:"required,oneof=admin user" example:"user"`
+}
+
+type HttpListUsersQuery struct {
+	Cursor string `form:"cursor" binding:"max=36"`
+	Limit  int    `form:"limit" binding:"omitempty,min=1,max=200"`
+}
+
+type HttpListUsersResp struct {
+	HttpRespBase
+	Data []HttpAdminUser `json:"data"`
+	// NextCursor fetches the next page (?cursor=); empty on the last page.
+	NextCursor string `json:"nextCursor" example:"f47ac10b-58cc-0372-8567-0e02b2c3d479"`
+}
+
+type HttpAdminUser struct {
+	UserId    string `json:"userId" example:"f47ac10b-58cc-0372-8567-0e02b2c3d479"`
+	Username  string `json:"username" example:"alice"`
+	Role      string `json:"role" example:"user"` // admin, user or none
+	Status    string `json:"status" example:"activated"`
+	Nickname  string `json:"nickname" example:"Ali"`
+	Email     string `json:"email" example:"alice@example.com"`
+	CreatedAt int64  `json:"createdAt" example:"1764682120000"` // unix ms
+}
