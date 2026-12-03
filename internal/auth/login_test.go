@@ -342,6 +342,16 @@ func TestRefresh_BlockedUserIsRefused(t *testing.T) {
 	wantCode(t, err, t7Error.InvalidRefreshToken)
 }
 
+func TestLogin_BlockedUserIsRefused(t *testing.T) {
+	s, core := newRealServiceWithCore(t)
+	core.Model(&models.User{}).Where("id = ?", aliceId).Update("status", authV1.AccountStatus_blocked)
+	_, err := s.Login(ctx, "alice", "right-password", "10.0.0.1")
+	wantCode(t, err, t7Error.BlockedAccount)
+	// a wrong password still gets the usual answer, so the status isn't revealed
+	_, err = s.Login(ctx, "alice", "wrong-password", "10.0.0.1")
+	wantCode(t, err, t7Error.SignInFail)
+}
+
 func TestLogout_EndsSession(t *testing.T) {
 	s := newRealService(t)
 	tk, claims := login(t, s)

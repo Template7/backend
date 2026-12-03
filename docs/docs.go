@@ -862,6 +862,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/types.HttpRespError"
                         }
                     },
+                    "403": {
+                        "description": "the account is blocked",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
                     "429": {
                         "description": "too many failed attempts, try again later",
                         "schema": {

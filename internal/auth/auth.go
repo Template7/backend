@@ -5,6 +5,7 @@ import (
 
 	"github.com/Template7/backend/internal/db"
 	"github.com/Template7/backend/internal/t7Error"
+	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 )
 
 // Login checks the credentials, starts a session and returns its tokens.
@@ -14,7 +15,8 @@ import (
 // all slip in under the limit; the reservation is kept only if the password was
 // wrong. Once a count passes its limit, logins are refused with TooManyAttempts
 // until the window ends, even with the right password. A successful login clears
-// the username's count. If the cache is unavailable, logins are not limited
+// the username's count. A blocked account is refused with BlockedAccount once
+// its password checks out (not counted as a failure). If the cache is unavailable, logins are not limited
 // (fail open).
 func (s *service) Login(ctx context.Context, username string, password string, clientIp string) (Tokens, error) {
 	keys := s.failureKeys(username, clientIp)
@@ -56,6 +58,10 @@ func (s *service) checkCredentials(ctx context.Context, username string, passwor
 	}
 	if !checkPasswordHash(password, user.Password) {
 		return Tokens{}, t7Error.SignInFail
+	}
+	// only after the password, so the status can't be probed without it
+	if user.Status == authV1.AccountStatus_blocked {
+		return Tokens{}, t7Error.BlockedAccount
 	}
 
 	role, err := s.GetUserRole(ctx, user.Id)
