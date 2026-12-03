@@ -49,7 +49,10 @@ type Config struct {
 		AccessTokenTtlMinutes int
 		// RefreshTokenTtlHours: a session ends if not refreshed for this long (default 168).
 		RefreshTokenTtlHours int
-		Login                struct {
+		// MaxSessionDays: a session ends this long after login however often it
+		// is refreshed; the user logs in again (default 30).
+		MaxSessionDays int
+		Login          struct {
 			// failed logins allowed per username / per client IP within the window;
 			// 0 uses the default
 			MaxFailuresPerUser int

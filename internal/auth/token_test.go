@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Template7/backend/internal/cache"
 	"github.com/Template7/backend/internal/cache/cachetest"
 	"github.com/Template7/common/logger"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
@@ -17,7 +18,7 @@ func newTestService(secret string) *service {
 	return &service{
 		keys:  mustKeys(secret),
 		cache: cachetest.New(),
-		ttl:   tokenTtls{access: defaultAccessTokenTtl, refresh: defaultRefreshTokenTtl},
+		ttl:   tokenTtls{access: defaultAccessTokenTtl, session: cache.SessionLimits{Idle: defaultRefreshTokenTtl, Max: defaultMaxSessionAge}},
 		log:   logger.New("error", "console", "test"),
 	}
 }

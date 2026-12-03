@@ -68,3 +68,11 @@ func (s *service) DeleteUserRoles(_ context.Context, userId string) error {
 	}
 	return nil
 }
+
+func (s *service) UsersWithRole(_ context.Context, role authV1.Role) ([]string, error) {
+	ids, err := s.core.GetUsersForRole(role.String())
+	if err != nil {
+		return nil, t7Error.DbOperationFail.WithDetail(err.Error())
+	}
+	return ids, nil
+}

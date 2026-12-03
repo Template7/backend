@@ -1,9 +1,9 @@
-// Package dbtest provides a database for tests.
+// Package dbtest provides a PostgreSQL database for tests.
 //
-// With T7_TEST_POSTGRES_DSN set (CI does), every test gets a fresh schema in that
-// PostgreSQL database, built by the real migrations. Without it, tests fall back
-// to in-memory SQLite, which is quick but doesn't check Postgres behaviour
-// (row locks, ON CONFLICT, the migrations themselves).
+// With T7_TEST_POSTGRES_DSN set (CI does), that server is used. Otherwise one
+// throwaway postgres:16-alpine container is started per test binary
+// (testcontainers; needs Docker) and removed when the tests end. Either way,
+// every test gets its own schema, built by the real migrations.
 package dbtest
 
 import (
@@ -12,46 +12,90 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Template7/backend/internal/db"
+	"github.com/Template7/backend/internal/models"
 	"github.com/Template7/common/logger"
-	"github.com/Template7/common/models"
-	"github.com/glebarez/sqlite"
+	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	tclog "github.com/testcontainers/testcontainers-go/log"
+	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"gorm.io/gorm"
-	gormLogger "gorm.io/gorm/logger"
 )
 
-// EnvPostgresDsn selects PostgreSQL for tests, e.g.
+// EnvPostgresDsn names an existing server to test against, e.g.
 // postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
 const EnvPostgresDsn = "T7_TEST_POSTGRES_DSN"
+
+const image = "postgres:16-alpine"
 
 // Currencies created for every seeded wallet.
 var Currencies = []string{"usd", "ntd", "cny", "jpy"}
 
-// IsPostgres reports whether tests run against PostgreSQL.
-func IsPostgres() bool {
-	return os.Getenv(EnvPostgresDsn) != ""
+var server struct {
+	once sync.Once
+	dsn  string
+	err  error
 }
 
-// New returns a db.Client on a fresh database, plus the raw handle for seeding
-// and assertions.
+// serverDsn returns the DSN of the test server, starting a container the first
+// time if no server is configured.
+func serverDsn(t *testing.T) string {
+	t.Helper()
+	if dsn := os.Getenv(EnvPostgresDsn); dsn != "" {
+		return dsn
+	}
+	server.once.Do(func() {
+		// not tied to t: the container serves every test of this binary and is
+		// removed by testcontainers' reaper when the process exits
+		ctx := context.Background()
+		tclog.SetDefault(tclog.NewNoopLogger()) // its progress lines drown the test output
+		c, err := postgres.Run(ctx, image,
+			postgres.WithDatabase("t7"),
+			postgres.WithUsername("t7"),
+			postgres.WithPassword("t7"),
+			postgres.BasicWaitStrategies(),
+		)
+		if err != nil {
+			server.err = fmt.Errorf("start %s (Docker needed, or set %s): %w", image, EnvPostgresDsn, err)
+			return
+		}
+		server.dsn, server.err = c.ConnectionString(ctx, "sslmode=disable")
+	})
+	if server.err != nil {
+		t.Fatal(server.err)
+	}
+	return server.dsn
+}
+
+// New returns a db.Client on a fresh, migrated schema, plus the raw handle for
+// seeding and assertions.
 func New(t *testing.T) (db.Client, *gorm.DB) {
 	t.Helper()
-	log := logger.New("error", "console", "test")
-	var core *gorm.DB
-	if dsn := os.Getenv(EnvPostgresDsn); dsn != "" {
-		core = newPostgres(t, dsn)
-	} else {
-		core = newSqlite(t)
-	}
-	return db.New(core, log), core
+	core := newSchema(t, serverDsn(t))
+	return db.New(core, logger.New("error", "console", "test")), core
 }
 
-// newPostgres creates a schema just for this test and migrates it.
-func newPostgres(t *testing.T, dsn string) *gorm.DB {
+// NewEmpty returns a fresh schema without migrations (for migration tests).
+func NewEmpty(t *testing.T) *gorm.DB {
+	t.Helper()
+	return emptySchema(t, serverDsn(t))
+}
+
+// newSchema creates a schema just for this test and migrates it.
+func newSchema(t *testing.T, dsn string) *gorm.DB {
+	t.Helper()
+	core := emptySchema(t, dsn)
+	if _, err := db.Migrate(context.Background(), core); err != nil {
+		t.Fatal(fmt.Errorf("migrate: %w", err))
+	}
+	return core
+}
+
+func emptySchema(t *testing.T, dsn string) *gorm.DB {
 	t.Helper()
 	admin, err := db.Open(dsn, 2, 1)
 	if err != nil {
@@ -83,53 +127,15 @@ func newPostgres(t *testing.T, dsn string) *gorm.DB {
 			_ = sqlDb.Close()
 		}
 	})
-
-	if _, err := db.Migrate(context.Background(), core); err != nil {
-		t.Fatal(fmt.Errorf("migrate: %w", err))
-	}
 	return core
 }
 
-// newSqlite builds the same tables in memory. One connection only: a write made
-// outside an open transaction blocks, so tests catch it.
-func newSqlite(t *testing.T) *gorm.DB {
+// SeedUser creates an activated user with one wallet holding usd (and zero in the other
+// currencies) and returns their ids.
+func SeedUser(t *testing.T, core *gorm.DB, username string, usd int64) (userId, walletId string) {
 	t.Helper()
-	core, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: gormLogger.Discard})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDb, err := core.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDb.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = sqlDb.Close() })
-
-	if err := core.AutoMigrate(&models.User{}, &models.Wallet{}, &models.Balance{}, &db.IdempotencyKey{}); err != nil {
-		t.Fatal(err)
-	}
-	for _, ddl := range []string{
-		`CREATE TABLE deposit_history (id INTEGER PRIMARY KEY, wallet_id TEXT, currency TEXT, amount NUMERIC,
-			balance_before NUMERIC, balance_after NUMERIC, note TEXT, created_at DATETIME)`,
-		`CREATE TABLE withdraw_history (id INTEGER PRIMARY KEY, wallet_id TEXT, currency TEXT, amount NUMERIC,
-			balance_before NUMERIC, balance_after NUMERIC, note TEXT, created_at DATETIME)`,
-		`CREATE TABLE transfer_history (id INTEGER PRIMARY KEY, from_wallet_id TEXT, to_wallet_id TEXT, currency TEXT,
-			amount NUMERIC, sender_balance_before NUMERIC, sender_balance_after NUMERIC,
-			receiver_balance_before NUMERIC, receiver_balance_after NUMERIC, note TEXT, created_at DATETIME)`,
-		`CREATE TABLE casbin_rule (id INTEGER PRIMARY KEY AUTOINCREMENT, ptype TEXT, v0 TEXT, v1 TEXT, v2 TEXT, v3 TEXT, v4 TEXT, v5 TEXT)`,
-		`CREATE UNIQUE INDEX idx_casbin_rule ON casbin_rule (ptype, v0, v1, v2, v3, v4, v5)`,
-	} {
-		if err := core.Exec(ddl).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	return core
-}
-
-// SeedUser creates a user with one wallet holding usd (and zero in the other currencies).
-func SeedUser(t *testing.T, core *gorm.DB, userId, walletId string, usd int64) {
-	t.Helper()
-	if err := core.Create(&models.User{Id: userId, Username: userId, Password: "x"}).Error; err != nil {
+	userId, walletId = uuid.NewString(), uuid.NewString()
+	if err := core.Create(&models.User{Id: userId, Username: username, Password: "x", Status: authV1.AccountStatus_activated}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := core.Create(&models.Wallet{Id: walletId, UserId: userId}).Error; err != nil {
@@ -145,6 +151,7 @@ func SeedUser(t *testing.T, core *gorm.DB, userId, walletId string, usd int64) {
 			t.Fatal(err)
 		}
 	}
+	return userId, walletId
 }
 
 // Balance returns the current balance of one wallet in one currency.

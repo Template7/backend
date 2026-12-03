@@ -7,8 +7,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Template7/common/models"
+	"github.com/Template7/backend/internal/models"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
@@ -16,9 +17,34 @@ import (
 // ErrNotFound is returned when the requested row doesn't exist.
 var ErrNotFound = gorm.ErrRecordNotFound
 
+// ErrWalletNotEmpty: DeleteUser refused because a wallet still holds money.
+var ErrWalletNotEmpty = errors.New("wallet not empty")
+
 // IsNotFound reports whether err means the row doesn't exist.
 func IsNotFound(err error) bool {
 	return errors.Is(err, ErrNotFound)
+}
+
+// IsDuplicate reports whether err is a unique constraint violation.
+func IsDuplicate(err error) bool {
+	return errors.Is(err, gorm.ErrDuplicatedKey)
+}
+
+// IsId reports whether s is a well-formed id (canonical UUID text). Check ids
+// from requests before querying: the database rejects malformed UUIDs with an
+// error rather than finding nothing.
+func IsId(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	_, err := uuid.Parse(s)
+	return err == nil
+}
+
+// NewId returns a new id: a time-ordered UUID (v7), so rows ordered by id are
+// in creation order.
+func NewId() string {
+	return uuid.Must(uuid.NewV7()).String()
 }
 
 type Client interface {
@@ -41,9 +67,13 @@ type UserRepo interface {
 	UpdateUserInfo(ctx context.Context, userId string, info models.UserInfo) error
 	SetUserStatus(ctx context.Context, userId string, status authV1.AccountStatus) error
 	UpdateUserPassword(ctx context.Context, userId string, hash string) error
-	// ListUsers returns up to limit users with id > afterId, ordered by id.
+	// ListUsers returns up to limit users with id > afterId ("" for the first
+	// page), ordered by id (creation order: ids are UUIDv7).
 	ListUsers(ctx context.Context, afterId string, limit int) ([]models.User, error)
+	// CountUnblockedUsers counts the users among userIds that exist and aren't blocked.
+	CountUnblockedUsers(ctx context.Context, userIds []string) (int64, error)
 	// DeleteUser removes the user with its wallets and balances; history is kept.
+	// It returns ErrWalletNotEmpty, deleting nothing, if any balance isn't zero.
 	DeleteUser(ctx context.Context, userId string) error
 }
 

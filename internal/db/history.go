@@ -3,7 +3,7 @@ package db
 import (
 	"context"
 
-	"github.com/Template7/common/models"
+	"github.com/Template7/backend/internal/models"
 )
 
 func (c *client) CreateDepositHistory(ctx context.Context, data models.DepositHistory) error {

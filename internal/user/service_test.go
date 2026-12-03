@@ -9,9 +9,9 @@ import (
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache/cachetest"
 	"github.com/Template7/backend/internal/db/dbtest"
+	"github.com/Template7/backend/internal/models"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/common/logger"
-	"github.com/Template7/common/models"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	userV1 "github.com/Template7/protobuf/gen/proto/template7/user"
 	"gorm.io/gorm"
@@ -39,6 +39,25 @@ func (f *fakeRoles) DeleteUserRoles(_ context.Context, userId string) error {
 	return nil
 }
 
+func (f *fakeRoles) SetUserRole(_ context.Context, userId string, role authV1.Role) error {
+	f.roles[userId] = role
+	return nil
+}
+
+func (f *fakeRoles) UsersWithRole(_ context.Context, role authV1.Role) ([]string, error) {
+	var ids []string
+	for id, r := range f.roles {
+		if r == role {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func (f *fakeRoles) LogoutAll(_ context.Context, _ string, _ string) (int, error) {
+	return 0, nil
+}
+
 func (f *fakeRoles) GetUserRole(_ context.Context, userId string) (authV1.Role, error) {
 	r, ok := f.roles[userId]
 	if !ok {
@@ -61,6 +80,9 @@ func setup(t *testing.T) fixture {
 	f.svc = New(f.roles, client, f.cache, logger.New("error", "console", "test"))
 	return f
 }
+
+// operator is the admin making admin changes in tests
+const operator = "0190a000-0000-7000-8000-0000000ad818"
 
 func newUserReq(name string) *userV1.CreateUserRequest {
 	return &userV1.CreateUserRequest{Username: name, Password: "pass-" + name, Role: authV1.Role_user, Nickname: name}
@@ -145,7 +167,7 @@ func TestDeleteUser(t *testing.T) {
 	f := setup(t)
 	userId, _, _ := f.svc.CreateUser(ctx, newUserReq("alice"))
 
-	if err := f.svc.DeleteUser(ctx, userId); err != nil {
+	if err := f.svc.DeleteUser(ctx, operator, userId); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := f.roles.roles[userId]; ok {
@@ -156,7 +178,7 @@ func TestDeleteUser(t *testing.T) {
 	}
 	_, err := f.svc.GetStatus(ctx, userId)
 	wantCode(t, err, t7Error.UserNotfound)
-	wantCode(t, f.svc.DeleteUser(ctx, userId), t7Error.UserNotfound)
+	wantCode(t, f.svc.DeleteUser(ctx, operator, userId), t7Error.UserNotfound)
 }
 
 func TestGetInfoAndUpdate(t *testing.T) {
@@ -170,7 +192,7 @@ func TestGetInfoAndUpdate(t *testing.T) {
 	if err != nil || info.Nickname != "Ali" || info.Role != authV1.Role_user {
 		t.Fatalf("info = %+v, %v", info, err)
 	}
-	wantCode(t, f.svc.UpdateInfo(ctx, "nobody", models.UserInfo{Nickname: "x"}), t7Error.UserNotfound)
+	wantCode(t, f.svc.UpdateInfo(ctx, "0190a000-0000-7000-8000-000000000000", models.UserInfo{Nickname: "x"}), t7Error.UserNotfound)
 }
 
 func TestCreateUser_PasswordOverBcryptLimitIsBadRequest(t *testing.T) {
@@ -242,7 +264,7 @@ func TestGetStatus_CachedAndClearedOnChange(t *testing.T) {
 	if st, _ := f.svc.GetStatus(ctx, userId); st != authV1.AccountStatus_activated {
 		t.Fatalf("status after activation = %v", st)
 	}
-	if err := f.svc.DeleteUser(ctx, userId); err != nil {
+	if err := f.svc.DeleteUser(ctx, operator, userId); err != nil {
 		t.Fatal(err)
 	}
 	_, err = f.svc.GetStatus(ctx, userId)
@@ -259,4 +281,66 @@ func TestGetStatus_CacheDownReadsDb(t *testing.T) {
 	if st, err := f.svc.GetStatus(ctx, userId); err != nil || st != authV1.AccountStatus_initialized {
 		t.Fatalf("status = %v, %v", st, err)
 	}
+}
+
+func TestDeleteUser_RefusedWhileWalletHoldsMoney(t *testing.T) {
+	f := setup(t)
+	userId, _, _ := f.svc.CreateUser(ctx, newUserReq("alice"))
+	f.core.Exec(`UPDATE balance SET amount = 1 WHERE currency = 'usd'`)
+
+	wantCode(t, f.svc.DeleteUser(ctx, operator, userId), t7Error.WalletNotEmpty)
+	if _, err := f.svc.GetStatus(ctx, userId); err != nil {
+		t.Fatalf("user must still exist: %v", err)
+	}
+}
+
+func TestMalformedIdsAreNotFound(t *testing.T) {
+	f := setup(t)
+	wantCode(t, f.svc.DeleteUser(ctx, operator, "nope"), t7Error.UserNotfound)
+	wantCode(t, f.svc.ActivateUser(ctx, "nope", "code"), t7Error.UserNotfound)
+	wantCode(t, f.svc.SetStatus(ctx, operator, "nope", authV1.AccountStatus_blocked), t7Error.UserNotfound)
+	wantCode(t, f.svc.SetRole(ctx, operator, "nope", authV1.Role_user), t7Error.UserNotfound)
+	_, err := f.svc.GetInfo(ctx, "nope")
+	wantCode(t, err, t7Error.UserNotfound)
+	_, _, err = f.svc.ListUsers(ctx, "nope", 10)
+	wantCode(t, err, t7Error.InvalidBody)
+}
+
+func TestAdminCantChangeOwnAccount(t *testing.T) {
+	f := setup(t)
+	me, _, _ := f.svc.CreateUser(ctx, newUserReq("me"))
+	f.roles.roles[me] = authV1.Role_admin
+
+	wantCode(t, f.svc.SetStatus(ctx, me, me, authV1.AccountStatus_blocked), t7Error.CannotChangeOwnAccount)
+	wantCode(t, f.svc.SetRole(ctx, me, me, authV1.Role_user), t7Error.CannotChangeOwnAccount)
+	wantCode(t, f.svc.DeleteUser(ctx, me, me), t7Error.CannotChangeOwnAccount)
+}
+
+func TestLastActiveAdminIsKept(t *testing.T) {
+	f := setup(t)
+	a, _, _ := f.svc.CreateUser(ctx, newUserReq("a"))
+	b, _, _ := f.svc.CreateUser(ctx, newUserReq("b"))
+	f.roles.roles[a] = authV1.Role_admin
+	f.roles.roles[b] = authV1.Role_admin
+
+	// two admins: one may demote the other...
+	if err := f.svc.SetRole(ctx, a, b, authV1.Role_user); err != nil {
+		t.Fatal(err)
+	}
+	// ...but now a is the last one (the operator here stands for a script or
+	// a user being re-promoted later)
+	wantCode(t, f.svc.SetRole(ctx, operator, a, authV1.Role_user), t7Error.LastAdmin)
+	wantCode(t, f.svc.SetStatus(ctx, operator, a, authV1.AccountStatus_blocked), t7Error.LastAdmin)
+	wantCode(t, f.svc.DeleteUser(ctx, operator, a), t7Error.LastAdmin)
+	// changes that keep a admin are fine
+	if err := f.svc.SetStatus(ctx, operator, a, authV1.AccountStatus_activated); err != nil {
+		t.Fatal(err)
+	}
+
+	// a blocked admin doesn't count as another admin
+	f.roles.roles[b] = authV1.Role_admin
+	if err := f.svc.SetStatus(ctx, a, b, authV1.AccountStatus_blocked); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, f.svc.SetRole(ctx, operator, a, authV1.Role_user), t7Error.LastAdmin)
 }

@@ -41,6 +41,6 @@ func InitializeApp() *App {
 	walletController := handler.NewWalletController(walletService)
 	healthController := handler.NewHealthController(client, cacheInterface)
 	controller := middleware.New(service, authAuth, cacheInterface, configConfig, logger)
-	app := NewApp(authController, userController, walletController, healthController, controller, authAuth, client, configConfig, logger)
+	app := NewApp(authController, userController, walletController, healthController, controller, authAuth, client, generator, configConfig, logger)
 	return app
 }

@@ -45,16 +45,19 @@ type Interface interface {
 	CountRequest(ctx context.Context, key string, window time.Duration) (int64, error)
 
 	// Sessions back refresh tokens. A session holds its user and the hash of its
-	// current refresh token; it expires if not refreshed within ttl. Each user
-	// has an index of their sessions, for logging out everywhere.
-	CreateSession(ctx context.Context, sid, userId, refreshHash string, ttl time.Duration) error
+	// current refresh token; it lasts as SessionLimits say. Each user has an
+	// index of their sessions, for logging out everywhere; creating a session
+	// also drops ended ones from it.
+	CreateSession(ctx context.Context, sid, userId, refreshHash string, lim SessionLimits) error
 	// GetSessionUser returns ErrSessionNotFound for an ended session.
 	GetSessionUser(ctx context.Context, sid string) (userId string, err error)
-	// RotateSession replaces the refresh token hash oldHash with newHash.
+	// RotateSession replaces the refresh token hash oldHash with newHash and
+	// returns how long the session (so newHash) stays valid.
 	// RetriedInGrace: oldHash was replaced by newHash less than grace ago (a retry).
-	// ErrSessionNotFound: no such session. ErrRefreshReused: oldHash is stale, so
-	// the token was replayed; the session is deleted.
-	RotateSession(ctx context.Context, sid, userId, oldHash, newHash string, ttl, grace time.Duration) (RotateResult, error)
+	// ErrSessionNotFound: no such session, or it reached SessionLimits.Max.
+	// ErrRefreshReused: oldHash is stale, so the token was replayed; the session
+	// is deleted.
+	RotateSession(ctx context.Context, sid, userId, oldHash, newHash string, lim SessionLimits, grace time.Duration) (RotateResult, time.Duration, error)
 	SessionExists(ctx context.Context, sid string) (bool, error)
 	DeleteSession(ctx context.Context, sid string) error
 	// DeleteUserSessions ends every session of the user except keep (may be

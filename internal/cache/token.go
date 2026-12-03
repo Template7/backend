@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -25,38 +26,88 @@ const (
 	RetriedInGrace
 )
 
-// rotateSession: KEYS[1] session; ARGV old hash, new hash, ttl ms, now ms, grace ms.
-// Returns 1 rotated, 2 retry within grace, 0 no session, -1 replayed token
-// (session deleted). One key, so it is atomic and works on Redis Cluster.
+// SessionLimits bound a session's life: it ends after Idle without a refresh,
+// and Max after login at the latest, however often it is refreshed.
+type SessionLimits struct {
+	Idle, Max time.Duration
+}
+
+// rotateSession: KEYS[1] session; ARGV old hash, new hash, idle ms, now ms,
+// grace ms, max ms (only for sessions created before endAt was stored).
+// Returns {code, ttl ms}: code 1 rotated, 2 retry within grace, 0 no session
+// (or past its maximum age; then deleted), -1 replayed token (session deleted).
+// One key, so it is atomic and works on Redis Cluster.
 var rotateSession = redis.NewScript(`
-local v = redis.call("HMGET", KEYS[1], "current", "prev", "prevUntil")
-local cur, prev, prevUntil = v[1], v[2], v[3]
+local v = redis.call("HMGET", KEYS[1], "current", "prev", "prevUntil", "endAt")
+local cur, prev, prevUntil, endAt = v[1], v[2], tonumber(v[3]), tonumber(v[4])
 if not cur then
-  return 0
+  return {0, 0}
 end
+local now = tonumber(ARGV[4])
+if not endAt then
+  endAt = now + tonumber(ARGV[6])
+  redis.call("HSET", KEYS[1], "endAt", endAt)
+end
+local left = endAt - now
+if left <= 0 then
+  redis.call("DEL", KEYS[1])
+  return {0, 0}
+end
+local ttl = math.min(tonumber(ARGV[3]), left)
 if cur == ARGV[1] then
-  redis.call("HSET", KEYS[1], "current", ARGV[2], "prev", ARGV[1],
-    "prevUntil", tonumber(ARGV[4]) + tonumber(ARGV[5]))
-  redis.call("PEXPIRE", KEYS[1], ARGV[3])
-  return 1
+  redis.call("HSET", KEYS[1], "current", ARGV[2], "prev", ARGV[1], "prevUntil", now + tonumber(ARGV[5]))
+  redis.call("PEXPIRE", KEYS[1], ttl)
+  return {1, ttl}
 end
-if prev == ARGV[1] and cur == ARGV[2] and prevUntil and tonumber(ARGV[4]) <= tonumber(prevUntil) then
-  return 2
+if prev == ARGV[1] and cur == ARGV[2] and prevUntil and now <= prevUntil then
+  return {2, redis.call("PTTL", KEYS[1])}
 end
 redis.call("DEL", KEYS[1])
-return -1
+return {-1, 0}
 `)
 
-func (c *client) CreateSession(ctx context.Context, sid, userId, refreshHash string, ttl time.Duration) error {
+func (c *client) CreateSession(ctx context.Context, sid, userId, refreshHash string, lim SessionLimits) error {
 	key, index := sessionKey(sid), userSessionsKey(userId)
+	endAt := time.Now().Add(lim.Max).UnixMilli()
+	ttl := min(lim.Idle, lim.Max)
 	_, err := c.core.Pipelined(ctx, func(p redis.Pipeliner) error {
-		p.HSet(ctx, key, "userId", userId, "current", refreshHash)
+		p.HSet(ctx, key, "userId", userId, "current", refreshHash, "endAt", endAt)
 		p.PExpire(ctx, key, ttl)
 		p.SAdd(ctx, index, sid)
-		p.PExpire(ctx, index, ttl)
+		p.PExpire(ctx, index, lim.Max)
 		return nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	c.pruneUserSessions(ctx, userId)
+	return nil
+}
+
+// pruneUserSessions drops ended sessions from the user's index, so it doesn't
+// grow for users who keep logging in. Best effort: errors only leave stale ids.
+func (c *client) pruneUserSessions(ctx context.Context, userId string) {
+	index := userSessionsKey(userId)
+	sids, err := c.core.SMembers(ctx, index).Result()
+	if err != nil || len(sids) == 0 {
+		return
+	}
+	exists := make([]*redis.IntCmd, len(sids))
+	_, _ = c.core.Pipelined(ctx, func(p redis.Pipeliner) error {
+		for i, sid := range sids {
+			exists[i] = p.Exists(ctx, sessionKey(sid)) // one key per command: Cluster safe
+		}
+		return nil
+	})
+	var ended []interface{}
+	for i, cmd := range exists {
+		if n, err := cmd.Result(); err == nil && n == 0 {
+			ended = append(ended, sids[i])
+		}
+	}
+	if len(ended) > 0 {
+		c.core.SRem(ctx, index, ended...)
+	}
 }
 
 func (c *client) GetSessionUser(ctx context.Context, sid string) (string, error) {
@@ -67,24 +118,25 @@ func (c *client) GetSessionUser(ctx context.Context, sid string) (string, error)
 	return userId, err
 }
 
-func (c *client) RotateSession(ctx context.Context, sid, userId, oldHash, newHash string, ttl, grace time.Duration) (RotateResult, error) {
+func (c *client) RotateSession(ctx context.Context, sid, userId, oldHash, newHash string, lim SessionLimits, grace time.Duration) (RotateResult, time.Duration, error) {
 	res, err := rotateSession.Run(ctx, c.core, []string{sessionKey(sid)},
-		oldHash, newHash, ttl.Milliseconds(), time.Now().UnixMilli(), grace.Milliseconds()).Int64()
+		oldHash, newHash, lim.Idle.Milliseconds(), time.Now().UnixMilli(), grace.Milliseconds(), lim.Max.Milliseconds()).Int64Slice()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	switch res {
+	if len(res) != 2 {
+		return 0, 0, fmt.Errorf("rotate session: unexpected reply %v", res)
+	}
+	ttl := time.Duration(res[1]) * time.Millisecond
+	switch res[0] {
 	case 1:
-		// keep the user's session index alive as long as the session (separate key,
-		// so not in the script; losing this only delays the index's expiry)
-		c.core.PExpire(ctx, userSessionsKey(userId), ttl)
-		return Rotated, nil
+		return Rotated, ttl, nil
 	case 2:
-		return RetriedInGrace, nil
+		return RetriedInGrace, ttl, nil
 	case -1:
-		return 0, ErrRefreshReused
+		return 0, 0, ErrRefreshReused
 	default:
-		return 0, ErrSessionNotFound
+		return 0, 0, ErrSessionNotFound
 	}
 }
 

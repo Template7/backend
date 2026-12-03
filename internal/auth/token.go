@@ -32,6 +32,8 @@ import (
 //     refreshGrace (lost response, two tabs refreshing at once) gets the same new
 //     refresh token instead of looking like a replay. A replay after that ends the
 //     session, since it means the token was copied.
+//   - Refreshing extends the session (refreshTokenTtlHours), but never past
+//     maxSessionDays after login: then the user has to log in again.
 //   - Logout deletes the session; LogoutAll deletes all of a user's sessions.
 
 // refreshGrace: how long after a rotation the previous refresh token may be
@@ -99,10 +101,10 @@ func (s *service) startSession(ctx context.Context, userId string, role v1.Role,
 	if err != nil {
 		return Tokens{}, err
 	}
-	if err := s.cache.CreateSession(ctx, sid, userId, hashSecret(secret), s.ttl.refresh); err != nil {
+	if err := s.cache.CreateSession(ctx, sid, userId, hashSecret(secret), s.ttl.session); err != nil {
 		return Tokens{}, t7Error.RedisOperationFail.WithDetail(err.Error())
 	}
-	return s.tokens(sid, secret, userId, role, status)
+	return s.tokens(sid, secret, min(s.ttl.session.Idle, s.ttl.session.Max), userId, role, status)
 }
 
 // Refresh exchanges a refresh token for a new pair. Everything that can fail is
@@ -139,20 +141,20 @@ func (s *service) Refresh(ctx context.Context, refreshToken string) (Tokens, err
 
 	oldHash := hashSecret(secret)
 	newSecret := s.deriveRefreshSecret(sid, oldHash)
-	res, err := s.cache.RotateSession(ctx, sid, userId, oldHash, hashSecret(newSecret), s.ttl.refresh, refreshGrace)
+	res, ttl, err := s.cache.RotateSession(ctx, sid, userId, oldHash, hashSecret(newSecret), s.ttl.session, refreshGrace)
 	switch {
 	case errors.Is(err, cache.ErrRefreshReused):
 		s.log.WithContext(ctx).With("sid", sid).With("userId", userId).Warn("refresh token replayed, session ended")
 		return Tokens{}, t7Error.InvalidRefreshToken.WithDetail("reused; session ended")
 	case errors.Is(err, cache.ErrSessionNotFound):
-		return Tokens{}, t7Error.InvalidRefreshToken.WithDetail("no session")
+		return Tokens{}, t7Error.InvalidRefreshToken.WithDetail("no session, or it reached its maximum age")
 	case err != nil:
 		return Tokens{}, t7Error.RedisOperationFail.WithDetail(err.Error())
 	}
 	if res == cache.RetriedInGrace {
 		s.log.WithContext(ctx).With("sid", sid).Info("refresh retried within grace period")
 	}
-	return s.tokens(sid, newSecret, userId, role, user.Status)
+	return s.tokens(sid, newSecret, ttl, userId, role, user.Status)
 }
 
 // Logout ends the token's session.
@@ -181,7 +183,8 @@ func (s *service) endSession(ctx context.Context, sid string) {
 	}
 }
 
-func (s *service) tokens(sid, refreshSecret, userId string, role v1.Role, status v1.AccountStatus) (Tokens, error) {
+// tokens builds a token pair; refreshTtl is how long the session has left.
+func (s *service) tokens(sid, refreshSecret string, refreshTtl time.Duration, userId string, role v1.Role, status v1.AccountStatus) (Tokens, error) {
 	access, err := s.genAccessToken(sid, userId, role, status)
 	if err != nil {
 		return Tokens{}, err
@@ -190,7 +193,7 @@ func (s *service) tokens(sid, refreshSecret, userId string, role v1.Role, status
 		AccessToken:      access,
 		AccessExpiresIn:  s.ttl.access,
 		RefreshToken:     sid + "." + refreshSecret,
-		RefreshExpiresIn: s.ttl.refresh,
+		RefreshExpiresIn: refreshTtl,
 	}, nil
 }
 

@@ -614,6 +614,8 @@ paths:
       - Admin
   /admin/v1/users/{userId}:
     delete:
+      description: Refused while the user's wallets hold money, for your own account
+        and for the last active admin.
       parameters:
       - description: User ID
         in: path
@@ -627,8 +629,16 @@ paths:
           description: Response
           schema:
             $ref: '#/definitions/types.HttpRespBase'
+        "400":
+          description: own account (code 1061)
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
         "404":
           description: user not found
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "409":
+          description: wallets not empty (code 1060) or last active admin (code 1062)
           schema:
             $ref: '#/definitions/types.HttpRespError'
       security:
@@ -721,8 +731,16 @@ paths:
           description: Response
           schema:
             $ref: '#/definitions/types.HttpRespBase'
+        "400":
+          description: own account (code 1061) or invalid body
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
         "404":
           description: user not found
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "409":
+          description: would demote the last active admin (code 1062)
           schema:
             $ref: '#/definitions/types.HttpRespError'
       security:
@@ -754,13 +772,65 @@ paths:
           description: Response
           schema:
             $ref: '#/definitions/types.HttpRespBase'
+        "400":
+          description: own account (code 1061) or invalid body
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
         "404":
           description: user not found
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "409":
+          description: would block the last active admin (code 1062)
           schema:
             $ref: '#/definitions/types.HttpRespError'
       security:
       - BearerAuth: []
       summary: Set account status
+      tags:
+      - V1
+      - Admin
+  /admin/v1/wallets/{walletId}/deposit:
+    post:
+      description: 'Adds money to any wallet. Admin only: users can''t create money.'
+      parameters:
+      - description: Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/types.HttpWalletDepositReq'
+      - description: Carry out a repeated request only once (max 64 chars)
+        in: header
+        name: Idempotency-Key
+        type: string
+      - description: Wallet ID
+        in: path
+        name: walletId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpRespBase'
+        "400":
+          description: invalid body, or the balance would pass its maximum (code 1063)
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "404":
+          description: wallet not found
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "422":
+          description: Idempotency-Key reused for a different request
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Deposit into a wallet (admin)
       tags:
       - V1
       - Admin
@@ -886,7 +956,8 @@ paths:
           schema:
             $ref: '#/definitions/types.HttpRespBase'
         "400":
-          description: invalid body or insufficient balance
+          description: invalid body, insufficient balance, or the receiver's balance
+            would pass its maximum (code 1063)
           schema:
             $ref: '#/definitions/types.HttpRespError'
         "404":
@@ -1062,45 +1133,6 @@ paths:
       tags:
       - V1
       - Wallet
-  /api/v1/wallets/{walletId}/deposit:
-    post:
-      parameters:
-      - description: Request
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/types.HttpWalletDepositReq'
-      - description: Carry out a repeated request only once (max 64 chars)
-        in: header
-        name: Idempotency-Key
-        type: string
-      - description: Wallet ID
-        in: path
-        name: walletId
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: Response
-          schema:
-            $ref: '#/definitions/types.HttpRespBase'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/types.HttpRespError'
-        "422":
-          description: Idempotency-Key reused for a different request
-          schema:
-            $ref: '#/definitions/types.HttpRespError'
-      security:
-      - BearerAuth: []
-      summary: Wallet deposit
-      tags:
-      - V1
-      - Wallet
   /api/v1/wallets/{walletId}/history:
     get:
       description: One page of the history, oldest first. Pass nextCursor as ?cursor=
@@ -1197,7 +1229,7 @@ paths:
           schema:
             $ref: '#/definitions/types.HttpRespBase'
         "503":
-          description: MySQL or Redis unreachable
+          description: PostgreSQL or Redis unreachable
           schema:
             $ref: '#/definitions/types.HttpRespError'
       summary: Readiness

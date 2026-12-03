@@ -40,3 +40,25 @@ func TestNext_IsIncreasing(t *testing.T) {
 		prev = id
 	}
 }
+
+func TestClose_ReleasesTheLease(t *testing.T) {
+	core := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	ctx := context.Background()
+	g, err := Lease(ctx, core, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Close()
+	if n := core.Exists(ctx, "idgen:node:0").Val(); n != 0 {
+		t.Fatal("lease must be released on Close")
+	}
+	// the next instance gets the same node id at once
+	next, err := Lease(ctx, core, nil)
+	if err != nil || next.NodeId != g.NodeId {
+		t.Fatalf("next lease = %v, %v; want node %d", next, err, g.NodeId)
+	}
+	next.Close()
+
+	fixed, _ := New(5)
+	fixed.Close() // no-op for a fixed node id
+}

@@ -25,8 +25,8 @@ type Memory struct {
 }
 
 type session struct {
-	userId, current, prev string
-	prevUntil, expires    time.Time
+	userId, current, prev     string
+	prevUntil, expires, endAt time.Time
 }
 
 type entry struct {
@@ -151,13 +151,15 @@ func (m *Memory) ResetLoginFailures(_ context.Context, key string) error {
 	return nil
 }
 
-func (m *Memory) CreateSession(_ context.Context, sid, userId, refreshHash string, ttl time.Duration) error {
+func (m *Memory) CreateSession(_ context.Context, sid, userId, refreshHash string, lim cache.SessionLimits) error {
 	unlock, err := m.lock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	m.sessions[sid] = session{userId: userId, current: refreshHash, expires: time.Now().Add(ttl)}
+	now := time.Now()
+	m.sessions[sid] = session{userId: userId, current: refreshHash,
+		expires: now.Add(min(lim.Idle, lim.Max)), endAt: now.Add(lim.Max)}
 	return nil
 }
 
@@ -182,26 +184,32 @@ func (m *Memory) GetSessionUser(_ context.Context, sid string) (string, error) {
 	return s.userId, nil
 }
 
-func (m *Memory) RotateSession(_ context.Context, sid, _, oldHash, newHash string, ttl, grace time.Duration) (cache.RotateResult, error) {
+func (m *Memory) RotateSession(_ context.Context, sid, _, oldHash, newHash string, lim cache.SessionLimits, grace time.Duration) (cache.RotateResult, time.Duration, error) {
 	unlock, err := m.lock()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer unlock()
+	now := time.Now()
 	s, ok := m.live(sid)
+	if ok && !now.Before(s.endAt) {
+		delete(m.sessions, sid)
+		ok = false
+	}
 	switch {
 	case !ok:
-		return 0, cache.ErrSessionNotFound
+		return 0, 0, cache.ErrSessionNotFound
 	case s.current == oldHash:
-		s.prev, s.prevUntil, s.current = oldHash, time.Now().Add(grace), newHash
-		s.expires = time.Now().Add(ttl)
+		ttl := min(lim.Idle, s.endAt.Sub(now))
+		s.prev, s.prevUntil, s.current = oldHash, now.Add(grace), newHash
+		s.expires = now.Add(ttl)
 		m.sessions[sid] = s
-		return cache.Rotated, nil
-	case s.prev == oldHash && s.current == newHash && !time.Now().After(s.prevUntil):
-		return cache.RetriedInGrace, nil
+		return cache.Rotated, ttl, nil
+	case s.prev == oldHash && s.current == newHash && !now.After(s.prevUntil):
+		return cache.RetriedInGrace, s.expires.Sub(now), nil
 	default:
 		delete(m.sessions, sid)
-		return 0, cache.ErrRefreshReused
+		return 0, 0, cache.ErrRefreshReused
 	}
 }
 

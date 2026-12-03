@@ -8,8 +8,8 @@ import (
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache"
 	"github.com/Template7/backend/internal/db"
+	"github.com/Template7/backend/internal/models"
 	"github.com/Template7/backend/internal/t7Error"
-	"github.com/Template7/common/models"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	userV1 "github.com/Template7/protobuf/gen/proto/template7/user"
 	"github.com/google/uuid"
@@ -24,7 +24,7 @@ func (s *service) CreateUser(ctx context.Context, req *userV1.CreateUserRequest)
 		return "", "", t7Error.HashFail.WithDetail(err.Error())
 	}
 
-	userId := uuid.NewString()
+	userId := db.NewId()
 	user := models.User{
 		Id:       userId,
 		Username: req.Username,
@@ -33,7 +33,7 @@ func (s *service) CreateUser(ctx context.Context, req *userV1.CreateUserRequest)
 		Email:    req.Email,
 		Status:   authV1.AccountStatus_initialized,
 	}
-	wallet := models.Wallet{Id: uuid.NewString(), UserId: userId}
+	wallet := models.Wallet{Id: db.NewId(), UserId: userId}
 
 	err = s.db.Transaction(ctx, func(tx db.Client) error {
 		if err := tx.CreateUser(ctx, user); err != nil {
@@ -41,10 +41,10 @@ func (s *service) CreateUser(ctx context.Context, req *userV1.CreateUserRequest)
 		}
 		return tx.CreateWallet(ctx, wallet, defaultCurrencies)
 	})
+	if db.IsDuplicate(err) { // username is the only unique column a new user can clash on
+		return "", "", t7Error.UserAlreadyExist
+	}
 	if err != nil {
-		if _, getErr := s.db.GetUser(ctx, req.Username); getErr == nil {
-			return "", "", t7Error.UserAlreadyExist
-		}
 		return "", "", t7Error.DbOperationFail.WithDetail(err.Error())
 	}
 
@@ -89,6 +89,9 @@ func (s *service) newActivationCode(ctx context.Context, userId string) (string,
 }
 
 func (s *service) ActivateUser(ctx context.Context, userId string, code string) error {
+	if !db.IsId(userId) {
+		return t7Error.UserNotfound
+	}
 	stored, err := s.cache.GetUserActivationCode(ctx, userId)
 	if cache.IsMiss(err) {
 		return t7Error.IncorrectVerifyCode.WithDetail("no activation code or expired")
@@ -115,13 +118,16 @@ func (s *service) ActivateUser(ctx context.Context, userId string, code string) 
 	return nil
 }
 
-func (s *service) DeleteUser(ctx context.Context, userId string) error {
+func (s *service) DeleteUser(ctx context.Context, actorId, userId string) error {
+	if err := s.checkAdminChange(ctx, actorId, userId, true); err != nil {
+		return err
+	}
 	// data first: if it fails, the account keeps working as before
 	if err := s.db.DeleteUser(ctx, userId); err != nil {
-		if db.IsNotFound(err) {
-			return t7Error.UserNotfound
+		if errors.Is(err, db.ErrWalletNotEmpty) {
+			return t7Error.WalletNotEmpty
 		}
-		return t7Error.DbOperationFail.WithDetail(err.Error())
+		return dbErr(err)
 	}
 	s.forgetStatus(ctx, userId)
 
@@ -132,6 +138,9 @@ func (s *service) DeleteUser(ctx context.Context, userId string) error {
 	}
 	if err := s.cache.DeleteUserActivationCode(ctx, userId); err != nil {
 		log.WithError(err).Warn("fail to delete activation code")
+	}
+	if _, err := s.auth.LogoutAll(ctx, userId, ""); err != nil {
+		log.WithError(err).Warn("fail to end deleted user's sessions")
 	}
 	return nil
 }
@@ -193,6 +202,9 @@ func (s *service) forgetStatus(ctx context.Context, userId string) {
 }
 
 func (s *service) getUser(ctx context.Context, userId string) (models.User, error) {
+	if !db.IsId(userId) {
+		return models.User{}, t7Error.UserNotfound
+	}
 	data, err := s.db.GetUserById(ctx, userId)
 	if db.IsNotFound(err) {
 		return models.User{}, t7Error.UserNotfound

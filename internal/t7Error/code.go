@@ -42,6 +42,10 @@ const (
 	codeTooManyRequests
 	codePayloadTooLarge
 	codeRouteNotFound
+	codeWalletNotEmpty
+	codeCannotChangeOwnAccount
+	codeLastAdmin
+	codeBalanceLimitExceeded
 )
 
 var (
@@ -202,6 +206,30 @@ var (
 		Code:    codeRouteNotFound,
 		Message: "no such endpoint",
 		status:  http.StatusNotFound,
+	}
+
+	WalletNotEmpty = &Error{
+		Code:    codeWalletNotEmpty,
+		Message: "the user's wallets still hold money",
+		status:  http.StatusConflict,
+	}
+
+	CannotChangeOwnAccount = &Error{
+		Code:    codeCannotChangeOwnAccount,
+		Message: "admins can't block, delete or change the role of their own account",
+		status:  http.StatusBadRequest,
+	}
+
+	LastAdmin = &Error{
+		Code:    codeLastAdmin,
+		Message: "this is the last active admin",
+		status:  http.StatusConflict,
+	}
+
+	BalanceLimitExceeded = &Error{
+		Code:    codeBalanceLimitExceeded,
+		Message: "the balance would exceed its maximum",
+		status:  http.StatusBadRequest,
 	}
 
 	NotReady = &Error{

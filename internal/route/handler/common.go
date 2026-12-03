@@ -58,19 +58,19 @@ func (h *HealthController) Live(c *gin.Context) {
 	response.JSON(c, response.Ok(c))
 }
 
-// Ready reports whether MySQL and Redis answer (readiness probe).
+// Ready reports whether PostgreSQL and Redis answer (readiness probe).
 // @Summary Readiness
 // @Tags Health
 // @produce json
 // @Success 200 {object} types.HttpRespBase
-// @failure 503 {object} types.HttpRespError "MySQL or Redis unreachable"
+// @failure 503 {object} types.HttpRespError "PostgreSQL or Redis unreachable"
 // @Router /readyz [get]
 func (h *HealthController) Ready(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), readinessTimeout)
 	defer cancel()
 
 	if err := h.db.Ping(ctx); err != nil {
-		response.Error(c, t7Error.NotReady.WithDetail("mysql: "+err.Error()))
+		response.Error(c, t7Error.NotReady.WithDetail("postgres: "+err.Error()))
 		return
 	}
 	if err := h.cache.Ping(ctx); err != nil {

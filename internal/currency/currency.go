@@ -24,6 +24,10 @@ var minorUnits = map[walletV1.Currency]int32{
 // as decimal(16,4), i.e. below 10^12.
 var MaxAmount = decimal.New(1, 11) // 100,000,000,000
 
+// MaxBalance is the largest balance numeric(16,4) holds. Deposits and transfers
+// that would go past it are refused before they reach the database.
+var MaxBalance = decimal.RequireFromString("999999999999.9999")
+
 var all = func() []walletV1.Currency {
 	var cs []walletV1.Currency
 	for v := range walletV1.Currency_name {

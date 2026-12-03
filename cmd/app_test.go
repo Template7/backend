@@ -56,7 +56,7 @@ func newTestApp(t *testing.T) *testApp {
 		handler.NewWalletController(walletSvc),
 		handler.NewHealthController(client, mem),
 		middleware.New(userSvc, authSvc, mem, cfg, log),
-		authSvc, client, cfg, log)
+		authSvc, client, ids, cfg, log)
 	return &testApp{t: t, router: app.SetupRoutes(), users: userSvc, cache: mem}
 }
 
@@ -191,8 +191,14 @@ func TestEndToEnd(t *testing.T) {
 		a.expect(a.do(http.MethodPost, "/admin/v1/user", alice, map[string]string{"username": "x", "password": "y", "role": "user"}), http.StatusForbidden, code(t7Error.Forbidden))
 	})
 
+	t.Run("only admins deposit", func(t *testing.T) {
+		dep := map[string]interface{}{"currency": "usd", "amount": 1}
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", alice, dep), http.StatusNotFound, code(t7Error.RouteNotFound))
+		a.expect(a.do(http.MethodPost, "/admin/v1/wallets/"+aliceWallet+"/deposit", alice, dep), http.StatusForbidden, code(t7Error.Forbidden))
+	})
+
 	t.Run("money flow", func(t *testing.T) {
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", alice, map[string]interface{}{"currency": "usd", "amount": 100}), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodPost, "/admin/v1/wallets/"+aliceWallet+"/deposit", admin, map[string]interface{}{"currency": "usd", "amount": 100}), http.StatusOK, 3000)
 		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw", alice, map[string]interface{}{"currency": "usd", "amount": 30}), http.StatusOK, 3000)
 		a.expect(a.do(http.MethodPost, "/api/v1/transfer", alice, map[string]interface{}{
 			"fromWalletId": aliceWallet, "toWalletId": bobWallet, "currency": "usd", "amount": 50,
@@ -234,7 +240,7 @@ func TestEndToEnd(t *testing.T) {
 
 	t.Run("not activated is 403 for money routes", func(t *testing.T) {
 		carolWallet := a.walletId(carol) // initialized users may read
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+carolWallet+"/deposit", carol, map[string]interface{}{"currency": "usd", "amount": 1}),
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+carolWallet+"/withdraw", carol, map[string]interface{}{"currency": "usd", "amount": 1}),
 			http.StatusForbidden, code(t7Error.AccountNotActivated))
 	})
 
@@ -259,6 +265,10 @@ func TestEndToEnd(t *testing.T) {
 		a.expect(r, http.StatusOK, 3000)
 		var info struct{ UserId string }
 		_ = json.Unmarshal(r.Data, &info)
+
+		// not while the wallet holds money
+		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+info.UserId, admin, nil), http.StatusConflict, code(t7Error.WalletNotEmpty))
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+bobWallet+"/withdraw", bob, map[string]interface{}{"currency": "usd", "amount": 50}), http.StatusOK, 3000)
 
 		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+info.UserId, admin, nil), http.StatusOK, 3000)
 		a.expect(a.do(http.MethodGet, "/api/v1/user/info", bob, nil), http.StatusUnauthorized, code(t7Error.InvalidToken))
@@ -364,16 +374,16 @@ func TestEndToEnd_Refinements(t *testing.T) {
 	})
 
 	t.Run("cents and idempotent retries", func(t *testing.T) {
-		key := map[string]string{"Authorization": "Bearer " + alice, "Idempotency-Key": "dep-1"}
+		key := map[string]string{"Authorization": "Bearer " + admin, "Idempotency-Key": "dep-1"}
 		for i := 0; i < 2; i++ {
-			if w := a.raw(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", key, map[string]interface{}{"currency": "usd", "amount": "10.25"}); w.Code != http.StatusOK {
+			if w := a.raw(http.MethodPost, "/admin/v1/wallets/"+aliceWallet+"/deposit", key, map[string]interface{}{"currency": "usd", "amount": "10.25"}); w.Code != http.StatusOK {
 				t.Fatalf("deposit %d: %d %s", i, w.Code, w.Body)
 			}
 		}
 		if got := a.usd(alice, aliceWallet); got != "10.25" {
 			t.Fatalf("usd = %s, want 10.25 (deposited once)", got)
 		}
-		if w := a.raw(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", key, map[string]interface{}{"currency": "usd", "amount": "1"}); w.Code != http.StatusUnprocessableEntity {
+		if w := a.raw(http.MethodPost, "/admin/v1/wallets/"+aliceWallet+"/deposit", key, map[string]interface{}{"currency": "usd", "amount": "1"}); w.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("reused key: %d", w.Code)
 		}
 	})
@@ -412,7 +422,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 		a.expect(a.do(http.MethodPost, "/api/v1/logout", "Bearer "+tk.AccessToken, nil), http.StatusOK, 3000)
 
 		// sensitive routes check the session at once
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", tk.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw", tk.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
 			http.StatusUnauthorized, code(t7Error.SessionEnded))
 		// reads only verify the token, so it works until it expires (10 min)
 		a.expect(a.do(http.MethodGet, "/api/v1/user/info", tk.AccessToken, nil), http.StatusOK, 3000)
@@ -420,7 +430,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken}),
 			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
 		// other sessions are unaffected
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", alice, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw", alice, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusOK, 3000)
 	})
 
 	t.Run("refresh rotates and detects replay", func(t *testing.T) {
@@ -433,7 +443,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 		a.expect(r, http.StatusOK, 3000)
 		var next loginData
 		_ = json.Unmarshal(r.Data, &next)
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", next.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw", next.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusOK, 3000)
 
 		// a retry of the same refresh (lost response) gets the same refresh token
 		r = a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken})
@@ -453,7 +463,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
 		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": third.RefreshToken}),
 			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/deposit", third.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw", third.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
 			http.StatusUnauthorized, code(t7Error.SessionEnded))
 	})
 }
@@ -544,6 +554,17 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		a.expect(a.do(http.MethodPut, "/admin/v1/users/nobody/status", admin, map[string]string{"status": "blocked"}), http.StatusNotFound, code(t7Error.UserNotfound))
 	})
 
+	t.Run("admins can't lock themselves out", func(t *testing.T) {
+		r := a.do(http.MethodGet, "/api/v1/user/info", admin, nil)
+		a.expect(r, http.StatusOK, 3000)
+		var me struct{ UserId string }
+		_ = json.Unmarshal(r.Data, &me)
+		own := code(t7Error.CannotChangeOwnAccount)
+		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+me.UserId+"/status", admin, map[string]string{"status": "blocked"}), http.StatusBadRequest, own)
+		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+me.UserId+"/role", admin, map[string]string{"role": "user"}), http.StatusBadRequest, own)
+		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+me.UserId, admin, nil), http.StatusBadRequest, own)
+	})
+
 	t.Run("body over the limit is 413", func(t *testing.T) {
 		big := strings.Repeat("x", 2<<20)
 		w := a.raw(http.MethodPost, "/api/v1/login/native", nil, map[string]string{"username": big, "password": "x"})
@@ -557,7 +578,8 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		wallet := a.walletId(alice)
 		var last resp
 		for i := 0; i < 61; i++ {
-			last = a.do(http.MethodPost, "/api/v1/wallets/"+wallet+"/deposit", alice, map[string]interface{}{"currency": "usd", "amount": 1})
+			// the limit is checked before the handler, so failing withdrawals count too
+			last = a.do(http.MethodPost, "/api/v1/wallets/"+wallet+"/withdraw", alice, map[string]interface{}{"currency": "usd", "amount": 1})
 		}
 		a.expect(last, http.StatusTooManyRequests, code(t7Error.TooManyRequests))
 	})

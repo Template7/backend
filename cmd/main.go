@@ -88,6 +88,8 @@ func main() {
 	if metricsSrv != nil {
 		_ = metricsSrv.Shutdown(shutdownCtx)
 	}
+	// free the snowflake node id for the next instance
+	app.ids.Close()
 
 	app.Log.Info("server exited properly")
 }

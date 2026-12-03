@@ -74,18 +74,20 @@ func (w *WalletController) GetWallet(c *gin.Context) {
 }
 
 // Deposit
-// @Summary Wallet deposit
-// @Tags V1,Wallet
+// @Summary Deposit into a wallet (admin)
+// @Description Adds money to any wallet. Admin only: users can't create money.
+// @Tags V1,Admin
 // @version 1.0
 // @Param request body types.HttpWalletDepositReq true "Request"
 // @Param Idempotency-Key header string false "Carry out a repeated request only once (max 64 chars)"
 // @produce json
 // @Success 200 {object} types.HttpRespBase "Response"
-// @failure 400 {object} types.HttpRespError
+// @failure 400 {object} types.HttpRespError "invalid body, or the balance would pass its maximum (code 1063)"
+// @failure 404 {object} types.HttpRespError "wallet not found"
 // @failure 422 {object} types.HttpRespError "Idempotency-Key reused for a different request"
 // @Security BearerAuth
 // @Param walletId path string true "Wallet ID"
-// @Router /api/v1/wallets/{walletId}/deposit [post]
+// @Router /admin/v1/wallets/{walletId}/deposit [post]
 func (w *WalletController) Deposit(c *gin.Context) {
 	var req types.HttpWalletDepositReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -143,7 +145,7 @@ func (w *WalletController) Withdraw(c *gin.Context) {
 // @Param Idempotency-Key header string false "Carry out a repeated request only once (max 64 chars)"
 // @produce json
 // @Success 200 {object} types.HttpRespBase "Response"
-// @failure 400 {object} types.HttpRespError "invalid body or insufficient balance"
+// @failure 400 {object} types.HttpRespError "invalid body, insufficient balance, or the receiver's balance would pass its maximum (code 1063)"
 // @failure 404 {object} types.HttpRespError "source wallet not found or not owned by the caller (code 1042), or receiver wallet not found (code 1051)"
 // @failure 422 {object} types.HttpRespError "Idempotency-Key reused for a different request"
 // @Security BearerAuth
