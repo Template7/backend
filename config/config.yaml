@@ -13,8 +13,8 @@ service:
   # empty = use the connection address. Set this behind a load balancer, or every
   # request looks like it comes from the balancer and shares one login limit.
   trustedProxies: []
-  # snowflake node id, unique per replica (0-1023); -1 = StatefulSet ordinal
-  # from the hostname (e.g. backend-3 -> 3)
+  # snowflake node id (0-1023), unique per running instance; -1 = lease a free
+  # one from Redis at startup (safe for any number of replicas)
   nodeId: -1
   maxBodyBytes: 1048576
 
