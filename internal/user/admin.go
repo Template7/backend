@@ -48,9 +48,12 @@ func (s *service) ChangePassword(ctx context.Context, userId, current, next, kee
 	return nil
 }
 
-func (s *service) SetStatus(ctx context.Context, userId string, status authV1.AccountStatus) error {
+func (s *service) SetStatus(ctx context.Context, actorId, userId string, status authV1.AccountStatus) error {
 	if _, ok := authV1.AccountStatus_name[int32(status)]; !ok {
 		return t7Error.InvalidBody.WithDetail("unknown status")
+	}
+	if err := s.checkAdminChange(ctx, actorId, userId, status == authV1.AccountStatus_blocked); err != nil {
+		return err
 	}
 	if err := s.db.SetUserStatus(ctx, userId, status); err != nil {
 		return dbErr(err)
@@ -65,11 +68,56 @@ func (s *service) SetStatus(ctx context.Context, userId string, status authV1.Ac
 	return nil
 }
 
-func (s *service) SetRole(ctx context.Context, userId string, role authV1.Role) error {
+func (s *service) SetRole(ctx context.Context, actorId, userId string, role authV1.Role) error {
 	if _, err := s.getUser(ctx, userId); err != nil {
 		return err
 	}
+	if err := s.checkAdminChange(ctx, actorId, userId, role != authV1.Role_admin); err != nil {
+		return err
+	}
 	return s.auth.SetUserRole(ctx, userId, role)
+}
+
+// checkAdminChange guards admin actions on userId. Admins may not act on their
+// own account, and an action that removes an admin (removesAdmin: block,
+// delete, demote) is refused if userId is the last unblocked admin.
+//
+// Two admins removing each other at the same moment can both pass; the result
+// is then no admin, fixable only in the database. That race is accepted.
+func (s *service) checkAdminChange(ctx context.Context, actorId, userId string, removesAdmin bool) error {
+	if actorId == userId {
+		return t7Error.CannotChangeOwnAccount
+	}
+	if !db.IsId(userId) {
+		return t7Error.UserNotfound
+	}
+	if !removesAdmin {
+		return nil
+	}
+	admins, err := s.auth.UsersWithRole(ctx, authV1.Role_admin)
+	if err != nil {
+		return err
+	}
+	others := make([]string, 0, len(admins))
+	isAdmin := false
+	for _, id := range admins {
+		if id == userId {
+			isAdmin = true
+		} else {
+			others = append(others, id)
+		}
+	}
+	if !isAdmin {
+		return nil
+	}
+	n, err := s.db.CountUnblockedUsers(ctx, others)
+	if err != nil {
+		return dbErr(err)
+	}
+	if n == 0 {
+		return t7Error.LastAdmin
+	}
+	return nil
 }
 
 // Account is one user as admins see it. Role is "none" if the user has no role.
@@ -79,6 +127,9 @@ type Account struct {
 }
 
 func (s *service) ListUsers(ctx context.Context, cursor string, limit int) ([]Account, string, error) {
+	if cursor != "" && !db.IsId(cursor) {
+		return nil, "", t7Error.InvalidBody.WithDetail("invalid cursor")
+	}
 	switch {
 	case limit <= 0:
 		limit = DefaultListLimit

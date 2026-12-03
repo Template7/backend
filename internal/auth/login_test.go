@@ -11,9 +11,9 @@ import (
 	"github.com/Template7/backend/internal/config"
 	"github.com/Template7/backend/internal/db"
 	"github.com/Template7/backend/internal/db/dbtest"
+	"github.com/Template7/backend/internal/models"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/common/logger"
-	"github.com/Template7/common/models"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	"gorm.io/gorm"
 )
@@ -37,6 +37,9 @@ func newRealServiceWithCore(t *testing.T) (Auth, *gorm.DB) {
 	return s, core
 }
 
+// aliceId is the seeded user (ids are UUIDs)
+const aliceId = "0190a000-0000-7000-8000-00000000a11c"
+
 func newRealServiceWithCache(t *testing.T) (Auth, *cachetest.Memory) {
 	s, mem, _ := newRealServiceAll(t)
 	return s, mem
@@ -59,10 +62,10 @@ func newRealServiceAll(t *testing.T) (Auth, *cachetest.Memory, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Create(&models.User{Id: "u-alice", Username: "alice", Password: hash, Status: authV1.AccountStatus_activated}).Error; err != nil {
+	if err := core.Create(&models.User{Id: aliceId, Username: "alice", Password: hash, Status: authV1.AccountStatus_activated}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddUserRole(ctx, "u-alice", authV1.Role_user); err != nil {
+	if err := s.AddUserRole(ctx, aliceId, authV1.Role_user); err != nil {
 		t.Fatal(err)
 	}
 	return s, mem, core
@@ -230,7 +233,7 @@ func TestRefresh_RotatesTokens(t *testing.T) {
 		t.Fatal("refresh must return new tokens")
 	}
 	claims, err := s.ParseToken(ctx, second.AccessToken)
-	if err != nil || claims.UserId != "u-alice" || claims.Role != authV1.Role_user.String() {
+	if err != nil || claims.UserId != aliceId || claims.Role != authV1.Role_user.String() {
 		t.Fatalf("refreshed claims = %+v, %v", claims, err)
 	}
 	if err := s.CheckSession(ctx, claims); err != nil {
@@ -310,7 +313,7 @@ func TestLogoutAll_KeepsCurrentSession(t *testing.T) {
 	_, b := login(t, s)
 	_, c := login(t, s)
 
-	n, err := s.LogoutAll(ctx, "u-alice", a.Sid)
+	n, err := s.LogoutAll(ctx, aliceId, a.Sid)
 	if err != nil || n != 2 {
 		t.Fatalf("ended %d sessions, %v; want 2", n, err)
 	}
@@ -334,7 +337,7 @@ func TestRefresh_Rejects(t *testing.T) {
 func TestRefresh_BlockedUserIsRefused(t *testing.T) {
 	s, core := newRealServiceWithCore(t)
 	tk, _ := login(t, s)
-	core.Model(&models.User{}).Where("id = ?", "u-alice").Update("status", authV1.AccountStatus_blocked)
+	core.Model(&models.User{}).Where("id = ?", aliceId).Update("status", authV1.AccountStatus_blocked)
 	_, err := s.Refresh(ctx, tk.RefreshToken)
 	wantCode(t, err, t7Error.InvalidRefreshToken)
 }

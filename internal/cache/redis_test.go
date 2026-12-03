@@ -61,35 +61,89 @@ func TestLoginFailures(t *testing.T) {
 	}
 }
 
+// hour: sessions idle out after an hour, ending a day after login at the latest
+var hour = SessionLimits{Idle: time.Hour, Max: 24 * time.Hour}
+
+func rotate(c Interface, sid, userId, oldHash, newHash string, grace time.Duration) (RotateResult, error) {
+	res, _, err := c.RotateSession(ctx, sid, userId, oldHash, newHash, hour, grace)
+	return res, err
+}
+
+func TestSessionMaxAge(t *testing.T) {
+	c, core := newClient(t)
+	lim := SessionLimits{Idle: time.Hour, Max: 2 * time.Second}
+	if err := c.CreateSession(ctx, "s1", "u1", "h1", lim); err != nil {
+		t.Fatal(err)
+	}
+	// the refresh token can't outlive the session's maximum age
+	_, ttl, err := c.RotateSession(ctx, "s1", "u1", "h1", "h2", lim, time.Minute)
+	if err != nil || ttl <= 0 || ttl > 2*time.Second {
+		t.Fatalf("ttl = %v, %v; want at most 2s", ttl, err)
+	}
+	// past the maximum age the session ends, though it was refreshed
+	core.HSet(ctx, sessionKey("s1"), "endAt", time.Now().Add(-time.Second).UnixMilli())
+	if _, _, err := c.RotateSession(ctx, "s1", "u1", "h2", "h3", lim, time.Minute); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("rotate past max age: %v, want ErrSessionNotFound", err)
+	}
+	if ok, _ := c.SessionExists(ctx, "s1"); ok {
+		t.Fatal("session past its max age must be deleted")
+	}
+}
+
+func TestSessionWithoutEndAtGetsOne(t *testing.T) {
+	c, core := newClient(t)
+	// a session created before endAt was stored
+	core.HSet(ctx, sessionKey("old"), "userId", "u1", "current", "h1")
+	core.Expire(ctx, sessionKey("old"), time.Hour)
+	if _, err := rotate(c, "old", "u1", "h1", "h2", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if core.HGet(ctx, sessionKey("old"), "endAt").Val() == "" {
+		t.Fatal("rotation must give an old session its end time")
+	}
+}
+
+func TestCreateSessionPrunesIndex(t *testing.T) {
+	c, core := newClient(t)
+	_ = c.CreateSession(ctx, "a", "u1", "h", hour)
+	_ = c.CreateSession(ctx, "b", "u1", "h", hour)
+	core.Del(ctx, sessionKey("a")) // expired
+	_ = c.CreateSession(ctx, "c", "u1", "h", hour)
+	got := core.SMembers(ctx, userSessionsKey("u1")).Val()
+	if len(got) != 2 {
+		t.Fatalf("index = %v, want [b c]", got)
+	}
+}
+
 func TestSessionRotation(t *testing.T) {
 	c, _ := newClient(t)
-	if err := c.CreateSession(ctx, "s1", "u1", "h1", time.Hour); err != nil {
+	if err := c.CreateSession(ctx, "s1", "u1", "h1", hour); err != nil {
 		t.Fatal(err)
 	}
 	if u, err := c.GetSessionUser(ctx, "s1"); err != nil || u != "u1" {
 		t.Fatalf("user = %q, %v", u, err)
 	}
 
-	res, err := c.RotateSession(ctx, "s1", "u1", "h1", "h2", time.Hour, time.Minute)
+	res, err := rotate(c, "s1", "u1", "h1", "h2", time.Minute)
 	if err != nil || res != Rotated {
 		t.Fatalf("rotate = %v, %v", res, err)
 	}
 	// a retry of the same rotation within the grace window
-	res, err = c.RotateSession(ctx, "s1", "u1", "h1", "h2", time.Hour, time.Minute)
+	res, err = rotate(c, "s1", "u1", "h1", "h2", time.Minute)
 	if err != nil || res != RetriedInGrace {
 		t.Fatalf("retry = %v, %v", res, err)
 	}
-	if _, err := c.RotateSession(ctx, "s1", "u1", "h2", "h3", time.Hour, time.Minute); err != nil {
+	if _, err := rotate(c, "s1", "u1", "h2", "h3", time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	// h1 is two rotations old now: replay, the session ends
-	if _, err := c.RotateSession(ctx, "s1", "u1", "h1", "h2", time.Hour, time.Minute); !errors.Is(err, ErrRefreshReused) {
+	if _, err := rotate(c, "s1", "u1", "h1", "h2", time.Minute); !errors.Is(err, ErrRefreshReused) {
 		t.Fatalf("replay: %v, want ErrRefreshReused", err)
 	}
 	if ok, _ := c.SessionExists(ctx, "s1"); ok {
 		t.Fatal("session must be deleted after a replay")
 	}
-	if _, err := c.RotateSession(ctx, "s1", "u1", "h3", "h4", time.Hour, time.Minute); !errors.Is(err, ErrSessionNotFound) {
+	if _, err := rotate(c, "s1", "u1", "h3", "h4", time.Minute); !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("ended session: %v, want ErrSessionNotFound", err)
 	}
 	if _, err := c.GetSessionUser(ctx, "s1"); !errors.Is(err, ErrSessionNotFound) {
@@ -99,12 +153,12 @@ func TestSessionRotation(t *testing.T) {
 
 func TestSessionGraceExpires(t *testing.T) {
 	c, _ := newClient(t)
-	_ = c.CreateSession(ctx, "s1", "u1", "h1", time.Hour)
-	if _, err := c.RotateSession(ctx, "s1", "u1", "h1", "h2", time.Hour, time.Millisecond); err != nil {
+	_ = c.CreateSession(ctx, "s1", "u1", "h1", hour)
+	if _, err := rotate(c, "s1", "u1", "h1", "h2", time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if _, err := c.RotateSession(ctx, "s1", "u1", "h1", "h2", time.Hour, time.Millisecond); !errors.Is(err, ErrRefreshReused) {
+	if _, err := rotate(c, "s1", "u1", "h1", "h2", time.Millisecond); !errors.Is(err, ErrRefreshReused) {
 		t.Fatalf("retry after grace: %v, want ErrRefreshReused", err)
 	}
 }
@@ -112,9 +166,9 @@ func TestSessionGraceExpires(t *testing.T) {
 func TestDeleteUserSessions(t *testing.T) {
 	c, _ := newClient(t)
 	for _, sid := range []string{"a", "b", "c"} {
-		_ = c.CreateSession(ctx, sid, "u1", "h", time.Hour)
+		_ = c.CreateSession(ctx, sid, "u1", "h", hour)
 	}
-	_ = c.CreateSession(ctx, "other", "u2", "h", time.Hour)
+	_ = c.CreateSession(ctx, "other", "u2", "h", hour)
 
 	n, err := c.DeleteUserSessions(ctx, "u1", "b")
 	if err != nil || n != 2 {

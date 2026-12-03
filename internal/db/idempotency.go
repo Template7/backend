@@ -11,10 +11,10 @@ import (
 // request with the same key is not carried out again. The row is written in the
 // operation's transaction, so it exists only if the operation committed.
 type IdempotencyKey struct {
-	UserId      string    `gorm:"primaryKey;type:varchar(36)"`
-	Key         string    `gorm:"primaryKey;column:idem_key;type:varchar(64)"` // "key" is reserved in MySQL
-	RequestHash string    `gorm:"type:char(64);not null"`
-	CreatedAt   time.Time `gorm:"index;not null"`
+	UserId      string `gorm:"primaryKey"`
+	Key         string `gorm:"primaryKey;column:idem_key"`
+	RequestHash string
+	CreatedAt   time.Time
 }
 
 func (IdempotencyKey) TableName() string {

@@ -2,11 +2,11 @@ package handler
 
 import (
 	"github.com/Template7/backend/api/types"
+	"github.com/Template7/backend/internal/models"
 	"github.com/Template7/backend/internal/route/middleware"
 	"github.com/Template7/backend/internal/route/response"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/backend/internal/user"
-	"github.com/Template7/common/models"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	v1 "github.com/Template7/protobuf/gen/proto/template7/wallet"
 	"github.com/gin-gonic/gin"
@@ -182,19 +182,20 @@ func (u *UserController) UpdateUser(c *gin.Context) {
 // @Tags V1,User
 // @version 1.0
 // @produce json
+// @Description Refused while the user's wallets hold money, for your own account and for the last active admin.
 // @Success 200 {object} types.HttpRespBase "Response"
+// @failure 400 {object} types.HttpRespError "own account (code 1061)"
 // @failure 404 {object} types.HttpRespError "user not found"
+// @failure 409 {object} types.HttpRespError "wallets not empty (code 1060) or last active admin (code 1062)"
 // @Security BearerAuth
 // @Param userId path string true "User ID"
 // @Router /admin/v1/users/{userId} [delete]
 func (u *UserController) DeleteUser(c *gin.Context) {
-	userId := c.Param("userId")
-	if userId == "" {
-		response.BadRequest(c, "empty user id")
+	actorId, ok := currentUserId(c)
+	if !ok {
 		return
 	}
-
-	if err := u.userService.DeleteUser(c.Request.Context(), userId); err != nil {
+	if err := u.userService.DeleteUser(c.Request.Context(), actorId, c.Param("userId")); err != nil {
 		response.Error(c, err)
 		return
 	}

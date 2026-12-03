@@ -12,16 +12,18 @@ import (
 	"github.com/Template7/backend/internal/currency"
 	"github.com/Template7/backend/internal/db"
 	"github.com/Template7/backend/internal/idgen"
+	"github.com/Template7/backend/internal/models"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/common/logger"
-	"github.com/Template7/common/models"
 	v1 "github.com/Template7/protobuf/gen/proto/template7/wallet"
 	"github.com/shopspring/decimal"
 )
 
 // MoneyRequest is one deposit, withdrawal or transfer.
 type MoneyRequest struct {
-	UserId     string // the caller; must own WalletId
+	// UserId is the caller. For withdrawals and transfers they must own WalletId;
+	// deposits are made by admins into any wallet.
+	UserId     string
 	WalletId   string // the wallet to change (transfers: the sender)
 	ToWalletId string // transfers only: the receiver, any wallet
 	Currency   v1.Currency
@@ -38,6 +40,8 @@ type Service interface {
 	GetUserWallets(ctx context.Context, userId string) ([]*v1.Wallet, error)
 	GetWallet(ctx context.Context, userId string, walletId string) (*v1.Wallet, error)
 
+	// Deposit adds money to any wallet. Only admins may call it (the route is
+	// under /admin); the wallet's owner is not checked.
 	Deposit(ctx context.Context, req MoneyRequest) error
 	Withdraw(ctx context.Context, req MoneyRequest) error
 	// Transfer moves money from one of the caller's wallets to any other wallet.
@@ -100,14 +104,17 @@ func (s *service) Deposit(ctx context.Context, req MoneyRequest) error {
 	if err != nil {
 		return err
 	}
-	if err := s.checkOwner(ctx, req.UserId, req.WalletId); err != nil {
-		return err
+	if !db.IsId(req.WalletId) {
+		return t7Error.WalletNotFound
 	}
 
 	return s.inTx(ctx, req, "deposit", m, func(tx db.Client) error {
 		before, err := lockOne(ctx, tx, req.WalletId, m.Currency)
 		if err != nil {
 			return err
+		}
+		if before.Add(m.Amount).GreaterThan(currency.MaxBalance) {
+			return t7Error.BalanceLimitExceeded
 		}
 		if err := tx.AddBalance(ctx, req.WalletId, m.Currency, m.Amount); err != nil {
 			return err
@@ -168,6 +175,9 @@ func (s *service) Transfer(ctx context.Context, req MoneyRequest) error {
 	if err := s.checkOwner(ctx, req.UserId, from); err != nil {
 		return err
 	}
+	if !db.IsId(to) {
+		return t7Error.ReceiverWalletNotFound
+	}
 
 	return s.inTx(ctx, req, "transfer", m, func(tx db.Client) error {
 		bls, err := tx.LockBalances(ctx, []string{from, to}, m.Currency)
@@ -184,6 +194,9 @@ func (s *service) Transfer(ctx context.Context, req MoneyRequest) error {
 		}
 		if senderBefore.LessThan(m.Amount) {
 			return t7Error.InsufficientBalance
+		}
+		if receiverBefore.Add(m.Amount).GreaterThan(currency.MaxBalance) {
+			return t7Error.BalanceLimitExceeded.WithDetail("receiver's balance")
 		}
 
 		if err := tx.AddBalance(ctx, from, m.Currency, m.Amount.Neg()); err != nil {
@@ -210,7 +223,7 @@ func (s *service) Transfer(ctx context.Context, req MoneyRequest) error {
 // checkOwner returns WalletNotFound unless walletId exists and belongs to userId,
 // so a wallet someone else owns looks the same as one that doesn't exist.
 func (s *service) checkOwner(ctx context.Context, userId string, walletId string) error {
-	if userId == "" || walletId == "" {
+	if userId == "" || !db.IsId(walletId) {
 		return t7Error.WalletNotFound
 	}
 	w, err := s.db.GetWallet(ctx, walletId)

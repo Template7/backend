@@ -12,6 +12,7 @@ import (
 const (
 	defaultAccessTokenTtl  = 10 * time.Minute
 	defaultRefreshTokenTtl = 7 * 24 * time.Hour
+	defaultMaxSessionAge   = 30 * 24 * time.Hour
 )
 
 type Auth interface {
@@ -38,6 +39,8 @@ type Auth interface {
 	// SetUserRole replaces the user's roles with role.
 	SetUserRole(ctx context.Context, userId string, role v1.Role) error
 	DeleteUserRoles(ctx context.Context, userId string) error
+	// UsersWithRole lists the ids of the users that have role.
+	UsersWithRole(ctx context.Context, role v1.Role) ([]string, error)
 
 	// SyncRolePolicies makes the stored RBAC policies of role exactly rules.
 	SyncRolePolicies(ctx context.Context, role v1.Role, rules []Rule) error

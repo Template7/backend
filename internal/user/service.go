@@ -9,8 +9,8 @@ import (
 	"github.com/Template7/backend/internal/cache"
 	"github.com/Template7/backend/internal/currency"
 	"github.com/Template7/backend/internal/db"
+	"github.com/Template7/backend/internal/models"
 	"github.com/Template7/common/logger"
-	"github.com/Template7/common/models"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	userV1 "github.com/Template7/protobuf/gen/proto/template7/user"
 )
@@ -28,7 +28,10 @@ type Service interface {
 	ReissueActivationCode(ctx context.Context, userId string) (string, error)
 	// ActivateUser activates the account if code is its current activation code.
 	ActivateUser(ctx context.Context, userId string, code string) error
-	DeleteUser(ctx context.Context, userId string) error
+	// DeleteUser removes the account (actorId is the admin doing it). It is
+	// refused while the user's wallets hold money, for the admin's own account
+	// and for the last active admin.
+	DeleteUser(ctx context.Context, actorId, userId string) error
 
 	GetInfo(ctx context.Context, userId string) (*userV1.UserInfoResponse, error)
 	UpdateInfo(ctx context.Context, userId string, info models.UserInfo) error
@@ -39,12 +42,15 @@ type Service interface {
 	// every other session of the user (keepSid is the caller's session).
 	ChangePassword(ctx context.Context, userId, current, next, keepSid string) error
 
-	// admin
+	// admin; actorId is the admin making the change. Admins can't block, delete
+	// or demote themselves, nor the last active admin, so the service can't end
+	// up without one.
+
 	// SetStatus changes the account status at once; blocking also ends all the
 	// user's sessions.
-	SetStatus(ctx context.Context, userId string, status authV1.AccountStatus) error
+	SetStatus(ctx context.Context, actorId, userId string, status authV1.AccountStatus) error
 	// SetRole replaces the user's role; it applies from the next request.
-	SetRole(ctx context.Context, userId string, role authV1.Role) error
+	SetRole(ctx context.Context, actorId, userId string, role authV1.Role) error
 	// ListUsers returns one page of users ordered by id; next is the cursor for
 	// the following page, empty on the last.
 	ListUsers(ctx context.Context, cursor string, limit int) (users []Account, next string, err error)

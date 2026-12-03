@@ -26,6 +26,9 @@ const (
 type Generator struct {
 	node   *snowflake.Node
 	NodeId int64
+
+	stop context.CancelFunc // ends the lease; nil for a fixed node id
+	done chan struct{}      // closed once the lease is released
 }
 
 // New uses a fixed node id (tests, or config with one id per replica).
@@ -50,9 +53,21 @@ end
 return 0
 `)
 
-// Lease claims a free node id in Redis and keeps renewing it until ctx ends.
-// If a renewal finds the lease taken (Redis lost it while this instance was cut
-// off), onLost is called: the instance should stop, since its ids may collide.
+// Close releases a leased node id at once, so the next instance can take it
+// without waiting for the lease to expire. Call it on shutdown, after the last
+// Next. It does nothing for a fixed node id.
+func (g *Generator) Close() {
+	if g.stop == nil {
+		return
+	}
+	g.stop()
+	<-g.done
+}
+
+// Lease claims a free node id in Redis and keeps renewing it until ctx ends or
+// Close is called; then it releases it. If a renewal finds the lease taken
+// (Redis lost it while this instance was cut off), onLost is called: the
+// instance should stop, since its ids may collide.
 func Lease(ctx context.Context, core *redis.Client, onLost func(nodeId int64)) (*Generator, error) {
 	owner := uuid.NewString()
 	for id := int64(0); id <= maxNode; id++ {
@@ -66,13 +81,27 @@ func Lease(ctx context.Context, core *redis.Client, onLost func(nodeId int64)) (
 		}
 		g, err := New(id)
 		if err != nil {
+			core.Del(ctx, key)
 			return nil, err
 		}
-		go keepLease(ctx, core, key, owner, id, onLost)
+		leaseCtx, stop := context.WithCancel(ctx)
+		g.stop, g.done = stop, make(chan struct{})
+		go func() {
+			defer close(g.done)
+			keepLease(leaseCtx, core, key, owner, id, onLost)
+		}()
 		return g, nil
 	}
 	return nil, errors.New("no free snowflake node id (1024 in use)")
 }
+
+// release deletes the lease if it is still ours.
+var release = redis.NewScript(`
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+end
+return 0
+`)
 
 func keepLease(ctx context.Context, core *redis.Client, key, owner string, id int64, onLost func(int64)) {
 	t := time.NewTicker(leaseRenewal)
@@ -80,11 +109,9 @@ func keepLease(ctx context.Context, core *redis.Client, key, owner string, id in
 	for {
 		select {
 		case <-ctx.Done():
-			// release it for the next instance
+			// release it for the next instance (only if still ours)
 			c, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			if v, _ := core.Get(c, key).Result(); v == owner {
-				core.Del(c, key)
-			}
+			release.Run(c, core, []string{key}, owner)
 			cancel()
 			return
 		case <-t.C:

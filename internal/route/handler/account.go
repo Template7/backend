@@ -78,7 +78,9 @@ func (u *UserController) ListUsers(c *gin.Context) {
 // @Param request body types.HttpSetUserStatusReq true "Request"
 // @produce json
 // @Success 200 {object} types.HttpRespBase "Response"
+// @failure 400 {object} types.HttpRespError "own account (code 1061) or invalid body"
 // @failure 404 {object} types.HttpRespError "user not found"
+// @failure 409 {object} types.HttpRespError "would block the last active admin (code 1062)"
 // @Security BearerAuth
 // @Router /admin/v1/users/{userId}/status [put]
 func (u *UserController) SetUserStatus(c *gin.Context) {
@@ -87,8 +89,12 @@ func (u *UserController) SetUserStatus(c *gin.Context) {
 		response.BindError(c, err)
 		return
 	}
+	actorId, ok := currentUserId(c)
+	if !ok {
+		return
+	}
 	status := authV1.AccountStatus(authV1.AccountStatus_value[req.Status])
-	if err := u.userService.SetStatus(c.Request.Context(), c.Param("userId"), status); err != nil {
+	if err := u.userService.SetStatus(c.Request.Context(), actorId, c.Param("userId"), status); err != nil {
 		response.Error(c, err)
 		return
 	}
@@ -104,7 +110,9 @@ func (u *UserController) SetUserStatus(c *gin.Context) {
 // @Param request body types.HttpSetUserRoleReq true "Request"
 // @produce json
 // @Success 200 {object} types.HttpRespBase "Response"
+// @failure 400 {object} types.HttpRespError "own account (code 1061) or invalid body"
 // @failure 404 {object} types.HttpRespError "user not found"
+// @failure 409 {object} types.HttpRespError "would demote the last active admin (code 1062)"
 // @Security BearerAuth
 // @Router /admin/v1/users/{userId}/role [put]
 func (u *UserController) SetUserRole(c *gin.Context) {
@@ -113,8 +121,12 @@ func (u *UserController) SetUserRole(c *gin.Context) {
 		response.BindError(c, err)
 		return
 	}
+	actorId, ok := currentUserId(c)
+	if !ok {
+		return
+	}
 	role := authV1.Role(authV1.Role_value[req.Role])
-	if err := u.userService.SetRole(c.Request.Context(), c.Param("userId"), role); err != nil {
+	if err := u.userService.SetRole(c.Request.Context(), actorId, c.Param("userId"), role); err != nil {
 		response.Error(c, err)
 		return
 	}

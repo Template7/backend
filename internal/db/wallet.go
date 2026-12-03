@@ -3,7 +3,7 @@ package db
 import (
 	"context"
 
-	"github.com/Template7/common/models"
+	"github.com/Template7/backend/internal/models"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -48,10 +48,8 @@ func (c *client) LockBalances(ctx context.Context, walletIds []string, currency 
 	q := c.db(ctx).
 		Select("wallet_id", "amount").
 		Where("wallet_id IN ? AND currency = ?", walletIds, currency).
-		Order("wallet_id") // same lock order everywhere avoids deadlocks between opposite transfers
-	if c.core.Name() != "sqlite" { // SQLite has no row locks (and no FOR UPDATE); it locks the whole DB on write
-		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-	}
+		Order("wallet_id"). // same lock order everywhere avoids deadlocks between opposite transfers
+		Clauses(clause.Locking{Strength: "UPDATE"})
 
 	var rows []models.Balance
 	if err := q.Find(&rows).Error; err != nil {

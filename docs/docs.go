@@ -133,6 +133,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "Refused while the user's wallets hold money, for your own account and for the last active admin.",
                 "produces": [
                     "application/json"
                 ],
@@ -157,8 +158,20 @@ const docTemplate = `{
                             "$ref": "#/definitions/types.HttpRespBase"
                         }
                     },
+                    "400": {
+                        "description": "own account (code 1061)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
                     "404": {
                         "description": "user not found",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "wallets not empty (code 1060) or last active admin (code 1062)",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -303,8 +316,20 @@ const docTemplate = `{
                             "$ref": "#/definitions/types.HttpRespBase"
                         }
                     },
+                    "400": {
+                        "description": "own account (code 1061) or invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
                     "404": {
                         "description": "user not found",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "would demote the last active admin (code 1062)",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -353,8 +378,88 @@ const docTemplate = `{
                             "$ref": "#/definitions/types.HttpRespBase"
                         }
                     },
+                    "400": {
+                        "description": "own account (code 1061) or invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
                     "404": {
                         "description": "user not found",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "would block the last active admin (code 1062)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/wallets/{walletId}/deposit": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Adds money to any wallet. Admin only: users can't create money.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Admin"
+                ],
+                "summary": "Deposit into a wallet (admin)",
+                "parameters": [
+                    {
+                        "description": "Request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpWalletDepositReq"
+                        }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Carry out a repeated request only once (max 64 chars)",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Wallet ID",
+                        "name": "walletId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespBase"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid body, or the balance would pass its maximum (code 1063)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "404": {
+                        "description": "wallet not found",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "422": {
+                        "description": "Idempotency-Key reused for a different request",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -553,7 +658,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "invalid body or insufficient balance",
+                        "description": "invalid body, insufficient balance, or the receiver's balance would pass its maximum (code 1063)",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -819,67 +924,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/wallets/{walletId}/deposit": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "V1",
-                    "Wallet"
-                ],
-                "summary": "Wallet deposit",
-                "parameters": [
-                    {
-                        "description": "Request",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpWalletDepositReq"
-                        }
-                    },
-                    {
-                        "type": "string",
-                        "description": "Carry out a repeated request only once (max 64 chars)",
-                        "name": "Idempotency-Key",
-                        "in": "header"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Wallet ID",
-                        "name": "walletId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Response",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespBase"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespError"
-                        }
-                    },
-                    "422": {
-                        "description": "Idempotency-Key reused for a different request",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespError"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/wallets/{walletId}/history": {
             "get": {
                 "security": [
@@ -1030,7 +1074,7 @@ const docTemplate = `{
                         }
                     },
                     "503": {
-                        "description": "MySQL or Redis unreachable",
+                        "description": "PostgreSQL or Redis unreachable",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }

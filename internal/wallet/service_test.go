@@ -9,11 +9,12 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Template7/backend/internal/currency"
 	"github.com/Template7/backend/internal/db/dbtest"
 	"github.com/Template7/backend/internal/idgen"
+	"github.com/Template7/backend/internal/models"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/common/logger"
-	"github.com/Template7/common/models"
 	v1 "github.com/Template7/protobuf/gen/proto/template7/wallet"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -21,14 +22,25 @@ import (
 
 var ctx = context.Background()
 
-// alice owns wallet-alice (100 usd), bob owns wallet-bob (5 usd)
-func setup(t *testing.T) (Service, *gorm.DB) {
+// fixture: alice owns aliceW (100 usd), bob owns bobW (5 usd)
+type fixture struct {
+	s                        Service
+	core                     *gorm.DB
+	alice, aliceW, bob, bobW string
+}
+
+// nowhere is a well-formed wallet id nothing has
+const nowhere = "0190a000-0000-7000-8000-000000000000"
+
+func setup(t *testing.T) fixture {
 	t.Helper()
 	client, core := dbtest.New(t)
-	dbtest.SeedUser(t, core, "alice", "wallet-alice", 100)
-	dbtest.SeedUser(t, core, "bob", "wallet-bob", 5)
+	f := fixture{core: core}
+	f.alice, f.aliceW = dbtest.SeedUser(t, core, "alice", 100)
+	f.bob, f.bobW = dbtest.SeedUser(t, core, "bob", 5)
 	ids, _ := idgen.New(0)
-	return New(client, ids, logger.New("error", "console", "test")), core
+	f.s = New(client, ids, logger.New("error", "console", "test"))
+	return f
 }
 
 func wantCode(t *testing.T, err error, want *t7Error.Error) {
@@ -61,19 +73,20 @@ func usd(t *testing.T, core *gorm.DB, walletId string) decimal.Decimal {
 }
 
 func TestDepositWithdraw(t *testing.T) {
-	s, core := setup(t)
+	f := setup(t)
+	s, core := f.s, f.core
 
-	if err := s.Deposit(ctx, dep("alice", "wallet-alice", "50")); err != nil {
+	if err := s.Deposit(ctx, dep(f.alice, f.aliceW, "50")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Withdraw(ctx, dep("alice", "wallet-alice", "30")); err != nil {
+	if err := s.Withdraw(ctx, dep(f.alice, f.aliceW, "30")); err != nil {
 		t.Fatal(err)
 	}
-	if b := usd(t, core, "wallet-alice"); !b.Equal(decimal.NewFromInt(120)) {
+	if b := usd(t, core, f.aliceW); !b.Equal(decimal.NewFromInt(120)) {
 		t.Fatalf("balance = %s, want 120", b)
 	}
 
-	h := history(t, s, "alice", "wallet-alice")
+	h := history(t, s, f.alice, f.aliceW)
 	if len(h) != 2 {
 		t.Fatalf("history = %v", h)
 	}
@@ -89,10 +102,11 @@ func TestDepositWithdraw(t *testing.T) {
 }
 
 func TestWithdraw_InsufficientBalanceChangesNothing(t *testing.T) {
-	s, core := setup(t)
+	f := setup(t)
+	s, core := f.s, f.core
 
-	wantCode(t, s.Withdraw(ctx, dep("alice", "wallet-alice", "101")), t7Error.InsufficientBalance)
-	if b := usd(t, core, "wallet-alice"); !b.Equal(decimal.NewFromInt(100)) {
+	wantCode(t, s.Withdraw(ctx, dep(f.alice, f.aliceW, "101")), t7Error.InsufficientBalance)
+	if b := usd(t, core, f.aliceW); !b.Equal(decimal.NewFromInt(100)) {
 		t.Fatalf("balance changed to %s", b)
 	}
 	if n := dbtest.Count(t, core, &models.WithdrawHistory{}); n != 0 {
@@ -101,24 +115,26 @@ func TestWithdraw_InsufficientBalanceChangesNothing(t *testing.T) {
 }
 
 func TestTransfer(t *testing.T) {
-	s, core := setup(t)
+	f := setup(t)
+	s, core := f.s, f.core
 
-	if err := s.Transfer(ctx, xfer("alice", "wallet-alice", "wallet-bob", "40")); err != nil {
+	if err := s.Transfer(ctx, xfer(f.alice, f.aliceW, f.bobW, "40")); err != nil {
 		t.Fatal(err)
 	}
-	if a, b := usd(t, core, "wallet-alice"), usd(t, core, "wallet-bob"); !a.Equal(decimal.NewFromInt(60)) || !b.Equal(decimal.NewFromInt(45)) {
+	if a, b := usd(t, core, f.aliceW), usd(t, core, f.bobW); !a.Equal(decimal.NewFromInt(60)) || !b.Equal(decimal.NewFromInt(45)) {
 		t.Fatalf("balances = %s / %s, want 60 / 45", a, b)
 	}
 
 	// the receiver sees it as transferIn
-	h := history(t, s, "bob", "wallet-bob")
+	h := history(t, s, f.bob, f.bobW)
 	if len(h) != 1 || h[0].Direction != v1.Direction_transferIn {
 		t.Fatalf("receiver history = %v", h)
 	}
 }
 
 func TestTransfer_Rejections(t *testing.T) {
-	s, core := setup(t)
+	f := setup(t)
+	s, core := f.s, f.core
 
 	cases := []struct {
 		name           string
@@ -126,88 +142,94 @@ func TestTransfer_Rejections(t *testing.T) {
 		amount         string
 		want           *t7Error.Error
 	}{
-		{"not the owner", "alice", "wallet-bob", "wallet-alice", "1", t7Error.WalletNotFound},
-		{"same wallet", "alice", "wallet-alice", "wallet-alice", "1", t7Error.InvalidBody},
-		{"unknown receiver", "alice", "wallet-alice", "nope", "1", t7Error.ReceiverWalletNotFound},
-		{"insufficient", "alice", "wallet-alice", "wallet-bob", "101", t7Error.InsufficientBalance},
-		{"zero amount", "alice", "wallet-alice", "wallet-bob", "0", t7Error.InvalidBody},
-		{"too many decimals", "alice", "wallet-alice", "wallet-bob", "0.001", t7Error.InvalidBody},
+		{"not the owner", f.alice, f.bobW, f.aliceW, "1", t7Error.WalletNotFound},
+		{"same wallet", f.alice, f.aliceW, f.aliceW, "1", t7Error.InvalidBody},
+		{"unknown receiver", f.alice, f.aliceW, nowhere, "1", t7Error.ReceiverWalletNotFound},
+		{"malformed receiver id", f.alice, f.aliceW, "nope", "1", t7Error.ReceiverWalletNotFound},
+		{"malformed sender id", f.alice, "nope", f.bobW, "1", t7Error.WalletNotFound},
+		{"insufficient", f.alice, f.aliceW, f.bobW, "101", t7Error.InsufficientBalance},
+		{"zero amount", f.alice, f.aliceW, f.bobW, "0", t7Error.InvalidBody},
+		{"too many decimals", f.alice, f.aliceW, f.bobW, "0.001", t7Error.InvalidBody},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			wantCode(t, s.Transfer(ctx, xfer(tc.user, tc.from, tc.to, tc.amount)), tc.want)
 		})
 	}
-	if a, b := usd(t, core, "wallet-alice"), usd(t, core, "wallet-bob"); !a.Equal(decimal.NewFromInt(100)) || !b.Equal(decimal.NewFromInt(5)) {
+	if a, b := usd(t, core, f.aliceW), usd(t, core, f.bobW); !a.Equal(decimal.NewFromInt(100)) || !b.Equal(decimal.NewFromInt(5)) {
 		t.Fatalf("balances changed: %s / %s", a, b)
 	}
 }
 
 func TestOtherUsersWalletLooksMissing(t *testing.T) {
-	s, _ := setup(t)
+	f := setup(t)
+	s := f.s
 
-	_, err := s.GetWallet(ctx, "alice", "wallet-bob")
+	_, err := s.GetWallet(ctx, f.alice, f.bobW)
 	wantCode(t, err, t7Error.WalletNotFound)
 	if got, _ := t7Error.ToT7Error(err); got.GetStatus() != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", got.GetStatus())
 	}
 
-	wantCode(t, s.Deposit(ctx, dep("alice", "wallet-bob", "1")), t7Error.WalletNotFound)
-	wantCode(t, s.Withdraw(ctx, dep("alice", "wallet-bob", "1")), t7Error.WalletNotFound)
-	_, err = s.GetBalanceHistory(ctx, "alice", "wallet-bob", HistoryQuery{})
+	wantCode(t, s.Withdraw(ctx, dep(f.alice, f.bobW, "1")), t7Error.WalletNotFound)
+	_, err = s.GetBalanceHistory(ctx, f.alice, f.bobW, HistoryQuery{})
 	wantCode(t, err, t7Error.WalletNotFound)
 	usdCur := v1.Currency_usd
-	_, err = s.GetBalanceHistory(ctx, "alice", "wallet-bob", HistoryQuery{Currency: &usdCur})
+	_, err = s.GetBalanceHistory(ctx, f.alice, f.bobW, HistoryQuery{Currency: &usdCur})
 	wantCode(t, err, t7Error.WalletNotFound)
 }
 
 func TestAmountAboveMaxInt32StaysPositive(t *testing.T) {
-	s, core := setup(t)
+	f := setup(t)
+	s, core := f.s, f.core
 
-	if err := s.Deposit(ctx, dep("alice", "wallet-alice", strconv.FormatInt(math.MaxUint32, 10))); err != nil {
+	if err := s.Deposit(ctx, dep(f.alice, f.aliceW, strconv.FormatInt(math.MaxUint32, 10))); err != nil {
 		t.Fatal(err)
 	}
 	want := decimal.NewFromInt(100 + math.MaxUint32)
-	if b := usd(t, core, "wallet-alice"); !b.Equal(want) {
+	if b := usd(t, core, f.aliceW); !b.Equal(want) {
 		t.Fatalf("balance = %s, want %s", b, want)
 	}
 }
 
 func TestGetUserWallets(t *testing.T) {
-	s, _ := setup(t)
+	f := setup(t)
+	s := f.s
 
-	ws, err := s.GetUserWallets(ctx, "alice")
+	ws, err := s.GetUserWallets(ctx, f.alice)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ws) != 1 || ws[0].Id != "wallet-alice" || len(ws[0].Balances) != len(dbtest.Currencies) {
+	if len(ws) != 1 || ws[0].Id != f.aliceW || len(ws[0].Balances) != len(dbtest.Currencies) {
 		t.Fatalf("wallets = %v", ws)
 	}
 }
 
 func TestDeposit_Cents(t *testing.T) {
-	s, core := setup(t)
-	if err := s.Deposit(ctx, dep("alice", "wallet-alice", "0.25")); err != nil {
+	f := setup(t)
+	s, core := f.s, f.core
+	if err := s.Deposit(ctx, dep(f.alice, f.aliceW, "0.25")); err != nil {
 		t.Fatal(err)
 	}
-	if b := usd(t, core, "wallet-alice"); !b.Equal(decimal.RequireFromString("100.25")) {
+	if b := usd(t, core, f.aliceW); !b.Equal(decimal.RequireFromString("100.25")) {
 		t.Fatalf("balance = %s, want 100.25", b)
 	}
-	jpy := MoneyRequest{UserId: "alice", WalletId: "wallet-alice", Currency: v1.Currency_jpy, Amount: "0.5"}
+	jpy := MoneyRequest{UserId: f.alice, WalletId: f.aliceW, Currency: v1.Currency_jpy, Amount: "0.5"}
 	wantCode(t, s.Deposit(ctx, jpy), t7Error.InvalidBody)
 }
 
 func TestIdempotencyKey(t *testing.T) {
-	s, core := setup(t)
+	f := setup(t)
+	s, core := f.s, f.core
 
-	req := xfer("alice", "wallet-alice", "wallet-bob", "10")
+	req := xfer(f.alice, f.aliceW, f.bobW, "10")
 	req.IdempotencyKey = "k1"
 	for i := 0; i < 3; i++ { // the retries change nothing
 		if err := s.Transfer(ctx, req); err != nil {
 			t.Fatalf("try %d: %v", i, err)
 		}
 	}
-	if a := usd(t, core, "wallet-alice"); !a.Equal(decimal.NewFromInt(90)) {
+	if a := usd(t, core, f.aliceW); !a.Equal(decimal.NewFromInt(90)) {
 		t.Fatalf("alice = %s, want 90 (moved once)", a)
 	}
 	if n := dbtest.Count(t, core, &models.TransferHistory{}); n != 1 {
@@ -220,14 +242,14 @@ func TestIdempotencyKey(t *testing.T) {
 	wantCode(t, s.Transfer(ctx, other), t7Error.IdempotencyKeyReused)
 
 	// keys are per user
-	bobReq := dep("bob", "wallet-bob", "1")
+	bobReq := dep(f.bob, f.bobW, "1")
 	bobReq.IdempotencyKey = "k1"
 	if err := s.Deposit(ctx, bobReq); err != nil {
 		t.Fatal(err)
 	}
 
 	// a failed request doesn't use up its key
-	fail := dep("alice", "wallet-alice", "1000")
+	fail := dep(f.alice, f.aliceW, "1000")
 	fail.IdempotencyKey = "k2"
 	wantCode(t, s.Withdraw(ctx, fail), t7Error.InsufficientBalance)
 	fail.Amount = "1"
@@ -237,13 +259,14 @@ func TestIdempotencyKey(t *testing.T) {
 }
 
 func TestGetBalanceHistory_Pages(t *testing.T) {
-	s, _ := setup(t)
+	f := setup(t)
+	s := f.s
 	for i := 1; i <= 5; i++ {
-		if err := s.Deposit(ctx, dep("alice", "wallet-alice", strconv.Itoa(i))); err != nil {
+		if err := s.Deposit(ctx, dep(f.alice, f.aliceW, strconv.Itoa(i))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	jpy := MoneyRequest{UserId: "alice", WalletId: "wallet-alice", Currency: v1.Currency_jpy, Amount: "7"}
+	jpy := MoneyRequest{UserId: f.alice, WalletId: f.aliceW, Currency: v1.Currency_jpy, Amount: "7"}
 	if err := s.Deposit(ctx, jpy); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +274,7 @@ func TestGetBalanceHistory_Pages(t *testing.T) {
 	var amounts []string
 	q := HistoryQuery{Limit: 2}
 	for pages := 0; ; pages++ {
-		page, err := s.GetBalanceHistory(ctx, "alice", "wallet-alice", q)
+		page, err := s.GetBalanceHistory(ctx, f.alice, f.aliceW, q)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -271,19 +294,20 @@ func TestGetBalanceHistory_Pages(t *testing.T) {
 	}
 
 	cur := v1.Currency_jpy
-	page, err := s.GetBalanceHistory(ctx, "alice", "wallet-alice", HistoryQuery{Currency: &cur})
+	page, err := s.GetBalanceHistory(ctx, f.alice, f.aliceW, HistoryQuery{Currency: &cur})
 	if err != nil || len(page.Entries) != 1 || page.Entries[0].Amount != "7" || page.NextCursor != "" {
 		t.Fatalf("jpy page = %+v, %v", page, err)
 	}
 
-	_, err = s.GetBalanceHistory(ctx, "alice", "wallet-alice", HistoryQuery{Cursor: "abc"})
+	_, err = s.GetBalanceHistory(ctx, f.alice, f.aliceW, HistoryQuery{Cursor: "abc"})
 	wantCode(t, err, t7Error.InvalidBody)
 }
 
 func TestConcurrentTransfers_NoDeadlockNoLostUpdate(t *testing.T) {
-	s, core := setup(t)
+	f := setup(t)
+	s, core := f.s, f.core
 	// bob starts with 5: top up so neither side can run out mid-test
-	if err := s.Deposit(ctx, dep("bob", "wallet-bob", "100")); err != nil {
+	if err := s.Deposit(ctx, dep(f.bob, f.bobW, "100")); err != nil {
 		t.Fatal(err)
 	}
 	// both directions at once: lock ordering must prevent deadlocks, row locks
@@ -293,8 +317,8 @@ func TestConcurrentTransfers_NoDeadlockNoLostUpdate(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < each; i++ {
 		wg.Add(2)
-		go func() { defer wg.Done(); errs <- s.Transfer(ctx, xfer("alice", "wallet-alice", "wallet-bob", "1")) }()
-		go func() { defer wg.Done(); errs <- s.Transfer(ctx, xfer("bob", "wallet-bob", "wallet-alice", "1")) }()
+		go func() { defer wg.Done(); errs <- s.Transfer(ctx, xfer(f.alice, f.aliceW, f.bobW, "1")) }()
+		go func() { defer wg.Done(); errs <- s.Transfer(ctx, xfer(f.bob, f.bobW, f.aliceW, "1")) }()
 	}
 	wg.Wait()
 	close(errs)
@@ -303,7 +327,7 @@ func TestConcurrentTransfers_NoDeadlockNoLostUpdate(t *testing.T) {
 			t.Fatalf("transfer failed: %v", err)
 		}
 	}
-	a, b := usd(t, core, "wallet-alice"), usd(t, core, "wallet-bob")
+	a, b := usd(t, core, f.aliceW), usd(t, core, f.bobW)
 	if !a.Equal(decimal.NewFromInt(100)) || !b.Equal(decimal.NewFromInt(105)) {
 		t.Fatalf("balances %s / %s, want 100 / 105", a, b)
 	}
@@ -313,7 +337,8 @@ func TestConcurrentTransfers_NoDeadlockNoLostUpdate(t *testing.T) {
 }
 
 func TestConcurrentWithdrawals_NeverOverdraw(t *testing.T) {
-	s, core := setup(t)
+	f := setup(t)
+	s, core := f.s, f.core
 	// alice has 100: of 30 concurrent withdrawals of 5, exactly 20 may succeed
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -322,7 +347,7 @@ func TestConcurrentWithdrawals_NeverOverdraw(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if s.Withdraw(ctx, dep("alice", "wallet-alice", "5")) == nil {
+			if s.Withdraw(ctx, dep(f.alice, f.aliceW, "5")) == nil {
 				mu.Lock()
 				ok++
 				mu.Unlock()
@@ -330,7 +355,47 @@ func TestConcurrentWithdrawals_NeverOverdraw(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if b := usd(t, core, "wallet-alice"); ok != 20 || !b.IsZero() {
+	if b := usd(t, core, f.aliceW); ok != 20 || !b.IsZero() {
 		t.Fatalf("%d withdrawals succeeded, balance %s; want 20 and 0", ok, b)
+	}
+}
+
+func TestDeposit_AnyWalletByAdmin(t *testing.T) {
+	f := setup(t)
+	// deposits are admin-only (route); the admin needn't own the wallet
+	admin := "0190a000-0000-7000-8000-0000000ad818"
+	if err := f.s.Deposit(ctx, dep(admin, f.bobW, "10")); err != nil {
+		t.Fatal(err)
+	}
+	if b := usd(t, f.core, f.bobW); !b.Equal(decimal.NewFromInt(15)) {
+		t.Fatalf("bob = %s, want 15", b)
+	}
+	wantCode(t, f.s.Deposit(ctx, dep(admin, nowhere, "1")), t7Error.WalletNotFound)
+	wantCode(t, f.s.Deposit(ctx, dep(admin, "nope", "1")), t7Error.WalletNotFound)
+}
+
+func TestBalanceLimit(t *testing.T) {
+	f := setup(t)
+	// fill alice up to just below the maximum, in steps of MaxAmount
+	room := currency.MaxBalance.Sub(decimal.NewFromInt(100))
+	for room.GreaterThanOrEqual(currency.MaxAmount) {
+		if err := f.s.Deposit(ctx, dep(f.bob, f.aliceW, currency.MaxAmount.String())); err != nil {
+			t.Fatal(err)
+		}
+		room = room.Sub(currency.MaxAmount)
+	}
+	// usd has cents: room in cents, and one cent more
+	fits := room.Truncate(2)
+	wantCode(t, f.s.Deposit(ctx, dep(f.bob, f.aliceW, fits.Add(decimal.New(1, -2)).String())), t7Error.BalanceLimitExceeded)
+	if err := f.s.Deposit(ctx, dep(f.bob, f.aliceW, fits.String())); err != nil {
+		t.Fatalf("deposit up to the maximum: %v", err)
+	}
+	before := usd(t, f.core, f.aliceW)
+	wantCode(t, f.s.Transfer(ctx, xfer(f.bob, f.bobW, f.aliceW, "5")), t7Error.BalanceLimitExceeded)
+	if b := usd(t, f.core, f.aliceW); !b.Equal(before) {
+		t.Fatalf("balance changed to %s", b)
+	}
+	if b := usd(t, f.core, f.bobW); !b.Equal(decimal.NewFromInt(5)) {
+		t.Fatalf("bob = %s, want 5", b)
 	}
 }

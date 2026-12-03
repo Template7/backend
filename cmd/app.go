@@ -9,6 +9,7 @@ import (
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/config"
 	"github.com/Template7/backend/internal/db"
+	"github.com/Template7/backend/internal/idgen"
 	"github.com/Template7/backend/internal/route/handler"
 	"github.com/Template7/backend/internal/route/middleware"
 	"github.com/Template7/common/logger"
@@ -35,6 +36,7 @@ type App struct {
 	middlewareController *middleware.Controller
 	authService          auth.Auth
 	db                   db.Client
+	ids                  *idgen.Generator
 	config               *config.Config
 	Log                  *logger.Logger
 }
@@ -87,7 +89,6 @@ func (a *App) SetupRoutes() *gin.Engine {
 	// wallet (ownership is checked by the wallet service)
 	wallet := apiV1.Group("/wallets/:walletId")
 	wallet.GET("", m.CheckAccountStatusInitialized, a.walletController.GetWallet)
-	wallet.POST("/deposit", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.Deposit)
 	wallet.POST("/withdraw", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.Withdraw)
 	wallet.GET("/history", m.CheckAccountStatusActivated, a.walletController.GetWalletBalanceHistory)
 	wallet.GET("/currencies/:currency/history", m.CheckAccountStatusActivated, a.walletController.GetWalletBalanceHistoryByCurrency)
@@ -105,6 +106,8 @@ func (a *App) SetupRoutes() *gin.Engine {
 	adminV1.PUT("/users/:userId/role", a.userController.SetUserRole)
 	adminV1.POST("/users/:userId/activate", a.userController.ActivateUser)
 	adminV1.POST("/users/:userId/activation-code", a.userController.ReissueActivationCode)
+	// money enters the system only through admins (or a payment integration later)
+	adminV1.POST("/wallets/:walletId/deposit", moneyLimit, a.walletController.Deposit)
 
 	if a.config.Env == "dev" {
 		a.route.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
@@ -170,6 +173,7 @@ func NewApp(
 	middlewareController *middleware.Controller,
 	authService auth.Auth,
 	db db.Client,
+	ids *idgen.Generator,
 	config *config.Config,
 	log *logger.Logger) *App {
 	return &App{
@@ -180,6 +184,7 @@ func NewApp(
 		middlewareController: middlewareController,
 		authService:          authService,
 		db:                   db,
+		ids:                  ids,
 		config:               config,
 		Log:                  log.WithService("app"),
 	}
