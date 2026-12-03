@@ -115,7 +115,7 @@ has them before deploying. Add a change as a new numbered file; never edit an ap
 ## Requirements
 
 - Go 1.27.4 or newer (see `GO_VERSION` in `.github/workflows/test.yaml`)
-- PostgreSQL 16 and Redis 7 (addresses in `config/config.yaml`; `build/docker-compose.yaml` runs both)
+- PostgreSQL 18 and Redis 7 (addresses in `config/config.yaml`; `build/docker-compose.yaml` runs both)
 
 ## Run
 
@@ -131,7 +131,7 @@ Swagger UI is served at `/swagger/index.html` when `env: dev`.
 
 | Command         | What it does                                                    |
 |:----------------|:----------------------------------------------------------------|
-| `make test`     | Unit, service and end-to-end tests with the race detector, always on PostgreSQL: each test gets its own schema built by the migrations. Without settings, a throwaway `postgres:16-alpine` container is started (needs Docker) and Redis is miniredis. Set `T7_TEST_POSTGRES_DSN` (e.g. `postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable`) and `T7_TEST_REDIS_ADDR` (e.g. `localhost:6379`) to use existing servers instead, as CI does. |
+| `make test`     | Unit, service and end-to-end tests with the race detector, always on PostgreSQL: each test gets its own schema built by the migrations. Without settings, a throwaway `postgres:18-alpine` container is started (needs Docker) and Redis is miniredis. Set `T7_TEST_POSTGRES_DSN` (e.g. `postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable`) and `T7_TEST_REDIS_ADDR` (e.g. `localhost:6379`) to use existing servers instead, as CI does. |
 | `make lint`     | golangci-lint (`.golangci.yml`).                               |
 | `make vulncheck`| govulncheck on the module and the Go standard library.          |
 | `make check`    | All of the above, same as CI.                                  |

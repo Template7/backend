@@ -20,7 +20,7 @@ jobs:
     # tests run against real PostgreSQL and Redis (dbtest / cache tests read these)
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports:
