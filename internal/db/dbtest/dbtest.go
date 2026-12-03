@@ -1,7 +1,7 @@
 // Package dbtest provides a PostgreSQL database for tests.
 //
 // With T7_TEST_POSTGRES_DSN set (CI does), that server is used. Otherwise one
-// throwaway postgres:16-alpine container is started per test binary
+// throwaway postgres:18-alpine container is started per test binary
 // (testcontainers; needs Docker) and removed when the tests end. Either way,
 // every test gets its own schema, built by the real migrations.
 package dbtest
@@ -30,7 +30,7 @@ import (
 // postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
 const EnvPostgresDsn = "T7_TEST_POSTGRES_DSN"
 
-const image = "postgres:16-alpine"
+const image = "postgres:18-alpine"
 
 // Currencies created for every seeded wallet.
 var Currencies = []string{"usd", "ntd", "cny", "jpy"}
