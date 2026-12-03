@@ -26,6 +26,7 @@ func NewAuthController(service auth.Auth) *AuthController {
 // @Success 200 {object} types.HttpLoginResp "Response"
 // @failure 400 {object} types.HttpRespError
 // @failure 401 {object} types.HttpRespError "invalid user name or password"
+// @failure 403 {object} types.HttpRespError "the account is blocked"
 // @failure 429 {object} types.HttpRespError "too many failed attempts, try again later"
 // @Router /api/v1/login/native [post]
 func (a *AuthController) NativeLogin(c *gin.Context) {

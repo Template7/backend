@@ -561,6 +561,8 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		a.expect(a.do(http.MethodGet, "/api/v1/me", tk.AccessToken, nil), http.StatusForbidden, code(t7Error.BlockedAccount))
 		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken}),
 			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
+		a.expect(a.do(http.MethodPost, "/api/v1/login/native", "", map[string]string{"username": "alice", "password": "new-pass-alice"}),
+			http.StatusForbidden, code(t7Error.BlockedAccount))
 
 		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/status", admin, map[string]string{"status": "activated"}), http.StatusOK, 3000)
 		a.loginTokens("alice", "new-pass-alice")
