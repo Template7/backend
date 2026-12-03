@@ -38,6 +38,64 @@ const docTemplate = `{
                 }
             }
         },
+        "/admin/v1/audit-log": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Admin actions and deposits, newest first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "V1",
+                    "Admin"
+                ],
+                "summary": "List the audit log",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "only entries by this admin",
+                        "name": "actorId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "only entries about this user (or wallet, for deposits)",
+                        "name": "targetId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "nextCursor of the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size, 1-200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpAuditLogResp"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid query",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/v1/user": {
             "post": {
                 "security": [
@@ -669,6 +727,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/types.HttpRespError"
                         }
                     },
+                    "409": {
+                        "description": "the receiver's account is blocked or not activated (code 1064)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
                     "422": {
                         "description": "Idempotency-Key reused for a different request",
                         "schema": {
@@ -1169,6 +1233,65 @@ const docTemplate = `{
                 "username": {
                     "type": "string",
                     "example": "alice"
+                }
+            }
+        },
+        "types.HttpAuditEntry": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action: user.create, user.delete, user.status, user.role, user.activate,\nuser.activationCode or wallet.deposit",
+                    "type": "string",
+                    "example": "user.status"
+                },
+                "actorId": {
+                    "type": "string",
+                    "example": "0190a000-0000-7000-8000-0000000ad818"
+                },
+                "createdAt": {
+                    "description": "unix ms",
+                    "type": "integer",
+                    "example": 1764682120000
+                },
+                "detail": {
+                    "type": "object"
+                },
+                "id": {
+                    "type": "integer",
+                    "example": 1235
+                },
+                "targetId": {
+                    "description": "TargetId is a user id, or a wallet id for wallet.deposit",
+                    "type": "string",
+                    "example": "f47ac10b-58cc-0372-8567-0e02b2c3d479"
+                }
+            }
+        },
+        "types.HttpAuditLogResp": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer",
+                    "example": 3000
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.HttpAuditEntry"
+                    }
+                },
+                "message": {
+                    "type": "string",
+                    "example": "ok"
+                },
+                "nextCursor": {
+                    "description": "NextCursor fetches the next (older) page (?cursor=); empty on the last page.",
+                    "type": "string",
+                    "example": "1234"
+                },
+                "requestId": {
+                    "type": "string",
+                    "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
                 }
             }
         },

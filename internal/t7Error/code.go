@@ -46,6 +46,7 @@ const (
 	codeCannotChangeOwnAccount
 	codeLastAdmin
 	codeBalanceLimitExceeded
+	codeReceiverNotActive
 )
 
 var (
@@ -230,6 +231,12 @@ var (
 		Code:    codeBalanceLimitExceeded,
 		Message: "the balance would exceed its maximum",
 		status:  http.StatusBadRequest,
+	}
+
+	ReceiverNotActive = &Error{
+		Code:    codeReceiverNotActive,
+		Message: "the receiver's account can't receive money (blocked or not activated)",
+		status:  http.StatusConflict,
 	}
 
 	NotReady = &Error{

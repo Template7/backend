@@ -61,6 +61,52 @@ definitions:
         example: alice
         type: string
     type: object
+  types.HttpAuditEntry:
+    properties:
+      action:
+        description: |-
+          Action: user.create, user.delete, user.status, user.role, user.activate,
+          user.activationCode or wallet.deposit
+        example: user.status
+        type: string
+      actorId:
+        example: 0190a000-0000-7000-8000-0000000ad818
+        type: string
+      createdAt:
+        description: unix ms
+        example: 1764682120000
+        type: integer
+      detail:
+        type: object
+      id:
+        example: 1235
+        type: integer
+      targetId:
+        description: TargetId is a user id, or a wallet id for wallet.deposit
+        example: f47ac10b-58cc-0372-8567-0e02b2c3d479
+        type: string
+    type: object
+  types.HttpAuditLogResp:
+    properties:
+      code:
+        example: 3000
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/types.HttpAuditEntry'
+        type: array
+      message:
+        example: ok
+        type: string
+      nextCursor:
+        description: NextCursor fetches the next (older) page (?cursor=); empty on
+          the last page.
+        example: "1234"
+        type: string
+      requestId:
+        example: b8974256-1f17-477f-8638-c7ebbac656d7
+        type: string
+    type: object
   types.HttpChangePasswordReq:
     properties:
       currentPassword:
@@ -555,6 +601,43 @@ paths:
       summary: Hello Page
       tags:
       - Hello
+  /admin/v1/audit-log:
+    get:
+      description: Admin actions and deposits, newest first.
+      parameters:
+      - description: only entries by this admin
+        in: query
+        name: actorId
+        type: string
+      - description: only entries about this user (or wallet, for deposits)
+        in: query
+        name: targetId
+        type: string
+      - description: nextCursor of the previous page
+        in: query
+        name: cursor
+        type: string
+      - description: page size, 1-200 (default 50)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpAuditLogResp'
+        "400":
+          description: invalid query
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: List the audit log
+      tags:
+      - V1
+      - Admin
   /admin/v1/user:
     post:
       description: |-
@@ -963,6 +1046,10 @@ paths:
         "404":
           description: source wallet not found or not owned by the caller (code 1042),
             or receiver wallet not found (code 1051)
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "409":
+          description: the receiver's account is blocked or not activated (code 1064)
           schema:
             $ref: '#/definitions/types.HttpRespError'
         "422":

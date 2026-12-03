@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Template7/backend/internal/audit"
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/db"
 	"github.com/Template7/backend/internal/t7Error"
@@ -52,11 +53,14 @@ func (s *service) SetStatus(ctx context.Context, actorId, userId string, status 
 	if _, ok := authV1.AccountStatus_name[int32(status)]; !ok {
 		return t7Error.InvalidBody.WithDetail("unknown status")
 	}
-	if err := s.checkAdminChange(ctx, actorId, userId, status == authV1.AccountStatus_blocked); err != nil {
+	err := s.adminChange(ctx, actorId, userId, status == authV1.AccountStatus_blocked, func(tx db.Client) error {
+		if err := tx.SetUserStatus(ctx, userId, status); err != nil {
+			return err
+		}
+		return tx.CreateAuditLog(ctx, audit.Entry(actorId, audit.UserStatus, userId, map[string]any{"status": status.String()}))
+	})
+	if err != nil {
 		return err
-	}
-	if err := s.db.SetUserStatus(ctx, userId, status); err != nil {
-		return dbErr(err)
 	}
 	s.forgetStatus(ctx, userId) // applies from the next request
 	if status == authV1.AccountStatus_blocked {
@@ -72,47 +76,54 @@ func (s *service) SetRole(ctx context.Context, actorId, userId string, role auth
 	if _, err := s.getUser(ctx, userId); err != nil {
 		return err
 	}
-	if err := s.checkAdminChange(ctx, actorId, userId, role != authV1.Role_admin); err != nil {
-		return err
-	}
-	return s.auth.SetUserRole(ctx, userId, role)
+	return s.adminChange(ctx, actorId, userId, role != authV1.Role_admin, func(tx db.Client) error {
+		if err := tx.CreateAuditLog(ctx, audit.Entry(actorId, audit.UserRole, userId, map[string]any{"role": role.String()})); err != nil {
+			return err
+		}
+		// casbin writes on its own connection; the admin lock is still held, so
+		// the next admin change sees this role
+		return s.auth.SetUserRole(ctx, userId, role)
+	})
 }
 
-// checkAdminChange guards admin actions on userId. Admins may not act on their
-// own account, and an action that removes an admin (removesAdmin: block,
+// adminChange runs fn for an admin action by actorId on userId, in one
+// transaction that holds the admin lock (so concurrent changes on any instance
+// run one after another) and only after the checks pass: admins may not act on
+// their own account, and an action that removes an admin (removesAdmin: block,
 // delete, demote) is refused if userId is the last unblocked admin.
-//
-// Two admins removing each other at the same moment can both pass; the result
-// is then no admin, fixable only in the database. That race is accepted.
-func (s *service) checkAdminChange(ctx context.Context, actorId, userId string, removesAdmin bool) error {
+func (s *service) adminChange(ctx context.Context, actorId, userId string, removesAdmin bool, fn func(tx db.Client) error) error {
 	if actorId == userId {
 		return t7Error.CannotChangeOwnAccount
 	}
 	if !db.IsId(userId) {
 		return t7Error.UserNotfound
 	}
-	if !removesAdmin {
-		return nil
-	}
-	admins, err := s.auth.UsersWithRole(ctx, authV1.Role_admin)
-	if err != nil {
+	err := s.db.Transaction(ctx, func(tx db.Client) error {
+		if err := tx.LockAdminChanges(ctx); err != nil {
+			return err
+		}
+		if removesAdmin {
+			if err := checkNotLastAdmin(ctx, tx, userId); err != nil {
+				return err
+			}
+		}
+		return fn(tx)
+	})
+	return txErr(err)
+}
+
+// checkNotLastAdmin returns LastAdmin if userId is an admin and no other
+// unblocked admin exists. It reads the stored rules, not this instance's
+// in-memory copy, which may lag behind changes made on other instances.
+func checkNotLastAdmin(ctx context.Context, tx db.Client, userId string) error {
+	admin := authV1.Role_admin.String()
+	isAdmin, err := tx.UserHasRole(ctx, userId, admin)
+	if err != nil || !isAdmin {
 		return err
 	}
-	others := make([]string, 0, len(admins))
-	isAdmin := false
-	for _, id := range admins {
-		if id == userId {
-			isAdmin = true
-		} else {
-			others = append(others, id)
-		}
-	}
-	if !isAdmin {
-		return nil
-	}
-	n, err := s.db.CountUnblockedUsers(ctx, others)
+	n, err := tx.CountUnblockedUsersWithRole(ctx, admin, userId)
 	if err != nil {
-		return dbErr(err)
+		return err
 	}
 	if n == 0 {
 		return t7Error.LastAdmin
@@ -166,6 +177,21 @@ func (s *service) ListUsers(ctx context.Context, cursor string, limit int) ([]Ac
 func isNoRole(err error) bool {
 	e, ok := t7Error.ToT7Error(err)
 	return ok && e.Code == t7Error.UserHasNoRole.Code
+}
+
+// txErr maps an error from a transaction: t7Errors pass through, storage
+// errors become t7Errors.
+func txErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := t7Error.ToT7Error(err); ok {
+		return err
+	}
+	if errors.Is(err, db.ErrWalletNotEmpty) {
+		return t7Error.WalletNotEmpty
+	}
+	return dbErr(err)
 }
 
 func dbErr(err error) error {

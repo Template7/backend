@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/Template7/backend/internal/models"
+	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -66,4 +67,18 @@ func (c *client) AddBalance(ctx context.Context, walletId string, currency strin
 	return checkFound(c.db(ctx).Model(&models.Balance{}).
 		Where("wallet_id = ? AND currency = ?", walletId, currency).
 		Update("amount", gorm.Expr("amount + ?", delta)))
+}
+
+func (c *client) LockWalletOwnerStatus(ctx context.Context, walletId string) (status authV1.AccountStatus, err error) {
+	var rows []authV1.AccountStatus
+	err = c.db(ctx).Raw(
+		`SELECT u.status FROM wallet w JOIN "user" u ON u.id = w.user_id WHERE w.id = ? FOR SHARE OF u`,
+		walletId).Scan(&rows).Error
+	if err != nil {
+		return 0, err
+	}
+	if len(rows) == 0 {
+		return 0, ErrNotFound
+	}
+	return rows[0], nil
 }

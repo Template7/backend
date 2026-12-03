@@ -69,6 +69,7 @@ func TestCodesAreStable(t *testing.T) {
 		CannotChangeOwnAccount: 1061,
 		LastAdmin:              1062,
 		BalanceLimitExceeded:   1063,
+		ReceiverNotActive:      1064,
 	}
 	for e, want := range cases {
 		if e.Code != want {

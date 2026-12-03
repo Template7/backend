@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Template7/backend/internal/audit"
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache/cachetest"
 	"github.com/Template7/backend/internal/config"
@@ -55,8 +56,9 @@ func newTestApp(t *testing.T) *testApp {
 		handler.NewUserController(userSvc),
 		handler.NewWalletController(walletSvc),
 		handler.NewHealthController(client, mem),
+		handler.NewAuditController(audit.New(client)),
 		middleware.New(userSvc, authSvc, mem, cfg, log),
-		authSvc, client, ids, cfg, log)
+		authSvc, client, ids, core, nil, nil, cfg, log) // Close isn't called in tests
 	return &testApp{t: t, router: app.SetupRoutes(), users: userSvc, cache: mem}
 }
 
@@ -159,11 +161,11 @@ func TestEndToEnd(t *testing.T) {
 	ctx := context.Background()
 
 	// bootstrap an admin directly through the service
-	adminId, actCode, err := a.users.CreateUser(ctx, &userV1.CreateUserRequest{Username: "admin", Password: "pass-admin", Role: authV1.Role_admin})
+	adminId, actCode, err := a.users.CreateUser(ctx, audit.SystemActor, &userV1.CreateUserRequest{Username: "admin", Password: "pass-admin", Role: authV1.Role_admin})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.users.ActivateUser(ctx, adminId, actCode); err != nil {
+	if err := a.users.ActivateUser(ctx, audit.SystemActor, adminId, actCode); err != nil {
 		t.Fatal(err)
 	}
 	admin := a.login("admin", "pass-admin")
@@ -244,6 +246,12 @@ func TestEndToEnd(t *testing.T) {
 			http.StatusForbidden, code(t7Error.AccountNotActivated))
 	})
 
+	t.Run("no transfers to accounts that aren't activated", func(t *testing.T) {
+		a.expect(a.do(http.MethodPost, "/api/v1/transfer", alice, map[string]interface{}{
+			"fromWalletId": aliceWallet, "toWalletId": a.walletId(carol), "currency": "usd", "amount": 1,
+		}), http.StatusConflict, code(t7Error.ReceiverNotActive))
+	})
+
 	t.Run("repeated failed logins are locked out with 429", func(t *testing.T) {
 		// default limit: 5 failures per username
 		for i := 0; i < 5; i++ {
@@ -293,11 +301,11 @@ func (a *testApp) loginTokens(username, password string) loginData {
 func (a *testApp) bootstrapAdmin() string {
 	a.t.Helper()
 	ctx := context.Background()
-	adminId, actCode, err := a.users.CreateUser(ctx, &userV1.CreateUserRequest{Username: "admin", Password: "pass-admin", Role: authV1.Role_admin})
+	adminId, actCode, err := a.users.CreateUser(ctx, audit.SystemActor, &userV1.CreateUserRequest{Username: "admin", Password: "pass-admin", Role: authV1.Role_admin})
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	if err := a.users.ActivateUser(ctx, adminId, actCode); err != nil {
+	if err := a.users.ActivateUser(ctx, audit.SystemActor, adminId, actCode); err != nil {
 		a.t.Fatal(err)
 	}
 	return a.login("admin", "pass-admin")
@@ -563,6 +571,37 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+me.UserId+"/status", admin, map[string]string{"status": "blocked"}), http.StatusBadRequest, own)
 		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+me.UserId+"/role", admin, map[string]string{"role": "user"}), http.StatusBadRequest, own)
 		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+me.UserId, admin, nil), http.StatusBadRequest, own)
+	})
+
+	t.Run("admin actions are in the audit log", func(t *testing.T) {
+		a.createUser(admin, "dave", true)
+		dave := a.login("dave", "pass-dave")
+		daveWallet := a.walletId(dave)
+		a.expect(a.do(http.MethodPost, "/admin/v1/wallets/"+daveWallet+"/deposit", admin, map[string]interface{}{"currency": "usd", "amount": 3}), http.StatusOK, 3000)
+
+		a.expect(a.do(http.MethodGet, "/admin/v1/audit-log", dave, nil), http.StatusForbidden, code(t7Error.Forbidden))
+		a.expect(a.do(http.MethodGet, "/admin/v1/audit-log?actorId=nope", admin, nil), http.StatusBadRequest, code(t7Error.InvalidBody))
+
+		r := a.do(http.MethodGet, "/admin/v1/audit-log?targetId="+daveWallet, admin, nil)
+		a.expect(r, http.StatusOK, 3000)
+		var deposits []struct {
+			Action string
+			Detail struct{ Currency, Amount string }
+		}
+		_ = json.Unmarshal(r.Data, &deposits)
+		if len(deposits) != 1 || deposits[0].Action != "wallet.deposit" || deposits[0].Detail.Amount != "3" {
+			t.Fatalf("dave's wallet audit = %s", r.Data)
+		}
+
+		var page struct {
+			Data       []struct{ Id int64 }
+			NextCursor string
+		}
+		r2 := a.raw(http.MethodGet, "/admin/v1/audit-log?limit=1", map[string]string{"Authorization": "Bearer " + admin}, nil)
+		_ = json.Unmarshal(r2.Body.Bytes(), &page)
+		if len(page.Data) != 1 || page.NextCursor == "" {
+			t.Fatalf("first page = %s", r2.Body.String())
+		}
 	})
 
 	t.Run("body over the limit is 413", func(t *testing.T) {

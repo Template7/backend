@@ -52,6 +52,7 @@ type Client interface {
 	WalletRepo
 	HistoryRepo
 	IdempotencyRepo
+	AuditRepo
 
 	// Transaction runs fn in one DB transaction. The Client passed to fn uses that
 	// transaction; returning an error from fn rolls everything back.
@@ -70,8 +71,15 @@ type UserRepo interface {
 	// ListUsers returns up to limit users with id > afterId ("" for the first
 	// page), ordered by id (creation order: ids are UUIDv7).
 	ListUsers(ctx context.Context, afterId string, limit int) ([]models.User, error)
-	// CountUnblockedUsers counts the users among userIds that exist and aren't blocked.
-	CountUnblockedUsers(ctx context.Context, userIds []string) (int64, error)
+	// LockAdminChanges serialises admin changes across instances until the
+	// transaction ends: take it first, inside Transaction, before checking and
+	// changing who is an admin.
+	LockAdminChanges(ctx context.Context) error
+	// UserHasRole reports whether the stored RBAC rules give userId role.
+	UserHasRole(ctx context.Context, userId, role string) (bool, error)
+	// CountUnblockedUsersWithRole counts the users other than exceptUserId that
+	// have role (stored RBAC rules) and aren't blocked.
+	CountUnblockedUsersWithRole(ctx context.Context, role, exceptUserId string) (int64, error)
 	// DeleteUser removes the user with its wallets and balances; history is kept.
 	// It returns ErrWalletNotEmpty, deleting nothing, if any balance isn't zero.
 	DeleteUser(ctx context.Context, userId string) error
@@ -86,6 +94,10 @@ type WalletRepo interface {
 	// LockBalances reads the balances of the given wallets in one currency and locks
 	// those rows until the transaction ends. Use inside Transaction.
 	LockBalances(ctx context.Context, walletIds []string, currency string) (map[string]decimal.Decimal, error)
+	// LockWalletOwnerStatus returns the status of the wallet owner's account and
+	// share-locks that user row until the transaction ends, so the status can't
+	// change meanwhile. Use inside Transaction.
+	LockWalletOwnerStatus(ctx context.Context, walletId string) (authV1.AccountStatus, error)
 	// AddBalance adds delta (may be negative) to one balance.
 	AddBalance(ctx context.Context, walletId string, currency string, delta decimal.Decimal) error
 }
@@ -103,4 +115,17 @@ type IdempotencyRepo interface {
 	// then the hash of the request that used it.
 	ClaimIdempotencyKey(ctx context.Context, userId, key, requestHash string) (claimed bool, storedHash string, err error)
 	DeleteIdempotencyKeysBefore(ctx context.Context, t time.Time) (int64, error)
+}
+
+// AuditFilter selects one page of the audit log, newest first.
+type AuditFilter struct {
+	ActorId  string // empty: any
+	TargetId string // empty: any
+	BeforeId int64  // entries older than this id (0: from the newest)
+	Limit    int    // must be > 0
+}
+
+type AuditRepo interface {
+	CreateAuditLog(ctx context.Context, data models.AuditLog) error
+	ListAuditLog(ctx context.Context, f AuditFilter) ([]models.AuditLog, error)
 }

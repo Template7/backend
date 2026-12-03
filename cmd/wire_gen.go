@@ -8,6 +8,7 @@ package main
 
 import (
 	"github.com/Template7/backend/internal"
+	"github.com/Template7/backend/internal/audit"
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache"
 	"github.com/Template7/backend/internal/config"
@@ -40,7 +41,9 @@ func InitializeApp() *App {
 	walletService := wallet.New(client, generator, logger)
 	walletController := handler.NewWalletController(walletService)
 	healthController := handler.NewHealthController(client, cacheInterface)
+	auditService := audit.New(client)
+	auditController := handler.NewAuditController(auditService)
 	controller := middleware.New(service, authAuth, cacheInterface, configConfig, logger)
-	app := NewApp(authController, userController, walletController, healthController, controller, authAuth, client, generator, configConfig, logger)
+	app := NewApp(authController, userController, walletController, healthController, auditController, controller, authAuth, client, generator, gormDB, redisClient, watcher, configConfig, logger)
 	return app
 }

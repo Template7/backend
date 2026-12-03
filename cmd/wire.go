@@ -5,6 +5,7 @@ package main
 
 import (
 	"github.com/Template7/backend/internal"
+	"github.com/Template7/backend/internal/audit"
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache"
 	"github.com/Template7/backend/internal/config"
@@ -31,9 +32,11 @@ func InitializeApp() *App {
 		handler.NewUserController,
 		handler.NewWalletController,
 		handler.NewHealthController,
+		handler.NewAuditController,
 		auth.New,
 		user.New,
 		wallet.New,
+		audit.New,
 		middleware.New,
 	)
 	return &App{}
