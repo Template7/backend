@@ -18,13 +18,12 @@ type HttpUserInfoRespData struct {
 	Email    string `json:"email" example:"example@email.com"`
 }
 
-// HttpCreateUserReq: the operator role exists in the proto but has no
-// permissions yet, so it can't be assigned.
+// HttpCreateUserReq creates a user with the user role; the one admin account
+// is made with the create-admin command.
 type HttpCreateUserReq struct {
 	Username string `json:"username" binding:"required,min=3,max=64" example:"username"`
 	// 8 to 72 bytes (bcrypt's limit; checked again in the service)
 	Password string `json:"password" binding:"required,min=8,max=72" example:"password"`
-	Role     string `json:"role" binding:"required,oneof=admin user" example:"user"`
 	Nickname string `json:"nickname" binding:"max=64" example:"nickname"`
 	Email    string `json:"email" binding:"omitempty,email,max=128" example:"example@email.com"`
 }
@@ -33,7 +32,7 @@ func (h HttpCreateUserReq) ToProto() *userV1.CreateUserRequest {
 	return &userV1.CreateUserRequest{
 		Username: h.Username,
 		Password: h.Password,
-		Role:     authV1.Role(authV1.Role_value[h.Role]),
+		Role:     authV1.Role_user,
 		Nickname: h.Nickname,
 		Email:    h.Email,
 	}
@@ -109,10 +108,6 @@ type HttpLogoutAllRespData struct {
 
 type HttpSetUserStatusReq struct {
 	Status string `json:"status" binding:"required,oneof=blocked initialized activated" example:"blocked"`
-}
-
-type HttpSetUserRoleReq struct {
-	Role string `json:"role" binding:"required,oneof=admin user" example:"user"`
 }
 
 type HttpListUsersQuery struct {

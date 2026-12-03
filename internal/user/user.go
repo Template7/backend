@@ -16,23 +16,61 @@ import (
 	"github.com/google/uuid"
 )
 
+// ErrAdminExists: CreateAdmin refused because the admin account exists.
+var ErrAdminExists = errors.New("the admin account already exists")
+
 func (s *service) CreateUser(ctx context.Context, actorId string, req *userV1.CreateUserRequest) (string, string, error) {
-	hash, err := auth.HashPassword(req.Password)
+	userId, err := s.createAccount(ctx, actorId, req.Username, req.Password, req.Nickname, req.Email,
+		authV1.Role_user, authV1.AccountStatus_initialized)
+	if err != nil {
+		return "", "", err
+	}
+	code, err := s.newActivationCode(ctx, userId)
+	if err != nil {
+		// the account exists and is usable once activated; don't report it as failed
+		s.log.WithContext(ctx).WithError(err).With("userId", userId).Error("user created without an activation code; reissue one")
+		return userId, "", nil
+	}
+	return userId, code, nil
+}
+
+func (s *service) CreateAdmin(ctx context.Context, username, password string) (string, error) {
+	if n := len(username); n < 3 || n > 64 {
+		return "", t7Error.InvalidBody.WithDetail("username must be 3 to 64 characters")
+	}
+	if len(password) < 8 {
+		return "", t7Error.InvalidBody.WithDetail("password must be at least 8 bytes")
+	}
+	exists, err := s.db.HasUserWithRole(ctx, authV1.Role_admin.String())
+	if err != nil {
+		return "", dbErr(err)
+	}
+	if exists {
+		return "", ErrAdminExists
+	}
+	return s.createAccount(ctx, audit.SystemActor, username, password, "", "",
+		authV1.Role_admin, authV1.AccountStatus_activated)
+}
+
+// createAccount creates the user with a default wallet and role, recorded in
+// the audit log as done by actorId.
+func (s *service) createAccount(ctx context.Context, actorId, username, password, nickname, email string, role authV1.Role, status authV1.AccountStatus) (string, error) {
+	hash, err := auth.HashPassword(password)
 	if errors.Is(err, auth.ErrPasswordTooLong) {
-		return "", "", t7Error.InvalidBody.WithDetail(err.Error())
+		return "", t7Error.InvalidBody.WithDetail(err.Error())
 	}
 	if err != nil {
-		return "", "", t7Error.HashFail.WithDetail(err.Error())
+		return "", t7Error.HashFail.WithDetail(err.Error())
 	}
 
 	userId := db.NewId()
 	user := models.User{
 		Id:       userId,
-		Username: req.Username,
+		Username: username,
 		Password: hash,
-		Info:     models.UserInfo{Nickname: req.Nickname},
-		Email:    req.Email,
-		Status:   authV1.AccountStatus_initialized,
+		Info:     models.UserInfo{Nickname: nickname},
+		Email:    email,
+		Status:   status,
 	}
 	wallet := models.Wallet{Id: db.NewId(), UserId: userId}
 
@@ -44,12 +82,12 @@ func (s *service) CreateUser(ctx context.Context, actorId string, req *userV1.Cr
 		if err := tx.CreateWallet(ctx, wallet, defaultCurrencies); err != nil {
 			return err
 		}
-		detail := map[string]any{"username": req.Username, "role": req.Role.String()}
+		detail := map[string]any{"username": username, "role": role.String()}
 		if err := tx.CreateAuditLog(ctx, audit.Entry(actorId, audit.UserCreate, userId, detail)); err != nil {
 			return err
 		}
 		// casbin writes on its own connection: last, so a failure rolls back the rest
-		if err := s.auth.AddUserRole(ctx, userId, req.Role); err != nil {
+		if err := s.auth.AddUserRole(ctx, userId, role); err != nil {
 			return err
 		}
 		roleAdded = true
@@ -62,19 +100,12 @@ func (s *service) CreateUser(ctx context.Context, actorId string, req *userV1.Cr
 		}
 	}
 	if db.IsDuplicate(err) { // username is the only unique column a new user can clash on
-		return "", "", t7Error.UserAlreadyExist
+		return "", t7Error.UserAlreadyExist
 	}
 	if err != nil {
-		return "", "", txErr(err)
+		return "", txErr(err)
 	}
-
-	code, err := s.newActivationCode(ctx, userId)
-	if err != nil {
-		// the account exists and is usable once activated; don't report it as failed
-		s.log.WithContext(ctx).WithError(err).With("userId", userId).Error("user created without an activation code; reissue one")
-		return userId, "", nil
-	}
-	return userId, code, nil
+	return userId, nil
 }
 
 func (s *service) ReissueActivationCode(ctx context.Context, actorId, userId string) (string, error) {
@@ -139,7 +170,7 @@ func (s *service) ActivateUser(ctx context.Context, actorId, userId string, code
 
 func (s *service) DeleteUser(ctx context.Context, actorId, userId string) error {
 	// data first: if it fails, the account keeps working as before
-	err := s.adminChange(ctx, actorId, userId, true, func(tx db.Client) error {
+	err := s.adminChange(ctx, actorId, userId, func(tx db.Client) error {
 		u, err := tx.GetUserById(ctx, userId)
 		if err != nil {
 			return err

@@ -180,8 +180,7 @@ func TestCreateUser_Validation(t *testing.T) {
 		want int
 	}{
 		{"ok", `{"username":"alice","password":"password1","role":"user","email":"a@b.co"}`, http.StatusOK},
-		{"operator role", `{"username":"alice","password":"password1","role":"operator"}`, http.StatusBadRequest},
-		{"no role", `{"username":"alice","password":"password1"}`, http.StatusBadRequest},
+		{"no role", `{"username":"alice","password":"password1"}`, http.StatusOK},
 		{"short password", `{"username":"alice","password":"short","role":"user"}`, http.StatusBadRequest},
 		{"password over bcrypt limit", `{"username":"alice","password":"` + strings.Repeat("p", 73) + `","role":"user"}`, http.StatusBadRequest},
 		{"username too long", `{"username":"` + strings.Repeat("u", 65) + `","password":"password1","role":"user"}`, http.StatusBadRequest},

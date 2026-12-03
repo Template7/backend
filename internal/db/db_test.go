@@ -142,38 +142,18 @@ func TestDeleteUser_NotFound(t *testing.T) {
 	}
 }
 
-func TestRoleQueries(t *testing.T) {
+func TestHasUserWithRole(t *testing.T) {
 	c, core := dbtest.New(t)
-	a, _ := dbtest.SeedUser(t, core, "a", 0)
-	b, _ := dbtest.SeedUser(t, core, "b", 0)
-	u, _ := dbtest.SeedUser(t, core, "u", 0)
-	for id, role := range map[string]string{a: "admin", b: "admin", u: "user"} {
-		core.Exec(`INSERT INTO casbin_rule (ptype, v0, v1) VALUES ('g', ?, ?)`, id, role)
+	if ok, err := c.HasUserWithRole(ctx, "admin"); err != nil || ok {
+		t.Fatalf("empty: %v, %v", ok, err)
 	}
-	core.Exec(`INSERT INTO casbin_rule (ptype, v0, v1) VALUES ('g', ?, 'admin')`, missing) // no such user
-
-	if ok, err := c.UserHasRole(ctx, a, "admin"); err != nil || !ok {
-		t.Fatalf("a admin = %v, %v", ok, err)
+	core.Exec(`INSERT INTO casbin_rule (ptype, v0, v1) VALUES ('g', ?, 'user')`, db.NewId())
+	if ok, _ := c.HasUserWithRole(ctx, "admin"); ok {
+		t.Fatal("only a user exists")
 	}
-	if ok, _ := c.UserHasRole(ctx, u, "admin"); ok {
-		t.Fatal("u isn't admin")
-	}
-	count := func(except string) int64 {
-		t.Helper()
-		n, err := c.CountUnblockedUsersWithRole(ctx, "admin", except)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	if n := count(a); n != 1 {
-		t.Fatalf("admins other than a = %d, want 1", n)
-	}
-	if err := c.SetUserStatus(ctx, b, authV1.AccountStatus_blocked); err != nil {
-		t.Fatal(err)
-	}
-	if n := count(a); n != 0 {
-		t.Fatalf("unblocked admins other than a = %d, want 0", n)
+	core.Exec(`INSERT INTO casbin_rule (ptype, v0, v1) VALUES ('g', ?, 'admin')`, db.NewId())
+	if ok, err := c.HasUserWithRole(ctx, "admin"); err != nil || !ok {
+		t.Fatalf("admin: %v, %v", ok, err)
 	}
 }
 
@@ -200,7 +180,7 @@ func TestAuditLog_NewestFirstWithFilters(t *testing.T) {
 	actorA, actorB, target := db.NewId(), db.NewId(), db.NewId()
 	for _, e := range []models.AuditLog{
 		{ActorId: actorA, Action: "user.status", TargetId: target, Detail: []byte(`{"status":"blocked"}`)},
-		{ActorId: actorB, Action: "user.role", TargetId: target},
+		{ActorId: actorB, Action: "user.activate", TargetId: target},
 		{ActorId: actorA, Action: "user.delete", TargetId: db.NewId()},
 	} {
 		if err := c.CreateAuditLog(ctx, e); err != nil {

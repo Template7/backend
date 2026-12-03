@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,7 +23,6 @@ import (
 	"github.com/Template7/backend/internal/wallet"
 	"github.com/Template7/common/logger"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
-	userV1 "github.com/Template7/protobuf/gen/proto/template7/user"
 	"github.com/gin-gonic/gin"
 )
 
@@ -160,12 +160,8 @@ func TestEndToEnd(t *testing.T) {
 	a := newTestApp(t)
 	ctx := context.Background()
 
-	// bootstrap an admin directly through the service
-	adminId, actCode, err := a.users.CreateUser(ctx, audit.SystemActor, &userV1.CreateUserRequest{Username: "admin", Password: "pass-admin", Role: authV1.Role_admin})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.users.ActivateUser(ctx, audit.SystemActor, adminId, actCode); err != nil {
+	// the admin comes from the create-admin command
+	if _, err := a.users.CreateAdmin(ctx, "admin", "pass-admin"); err != nil {
 		t.Fatal(err)
 	}
 	admin := a.login("admin", "pass-admin")
@@ -301,11 +297,7 @@ func (a *testApp) loginTokens(username, password string) loginData {
 func (a *testApp) bootstrapAdmin() string {
 	a.t.Helper()
 	ctx := context.Background()
-	adminId, actCode, err := a.users.CreateUser(ctx, audit.SystemActor, &userV1.CreateUserRequest{Username: "admin", Password: "pass-admin", Role: authV1.Role_admin})
-	if err != nil {
-		a.t.Fatal(err)
-	}
-	if err := a.users.ActivateUser(ctx, audit.SystemActor, adminId, actCode); err != nil {
+	if _, err := a.users.CreateAdmin(ctx, "admin", "pass-admin"); err != nil {
 		a.t.Fatal(err)
 	}
 	return a.login("admin", "pass-admin")
@@ -363,9 +355,19 @@ func TestEndToEnd_Refinements(t *testing.T) {
 		}
 	})
 
-	t.Run("operator role can't be created", func(t *testing.T) {
-		a.expect(a.do(http.MethodPost, "/admin/v1/user", admin, map[string]string{"username": "op", "password": "password1", "role": "operator"}),
-			http.StatusBadRequest, code(t7Error.InvalidBody))
+	t.Run("users created through the API are never admins", func(t *testing.T) {
+		r := a.do(http.MethodPost, "/admin/v1/user", admin, map[string]string{"username": "eve", "password": "password1", "role": "admin"})
+		a.expect(r, http.StatusOK, 3000)
+		var d struct{ UserId string }
+		_ = json.Unmarshal(r.Data, &d)
+		info, err := a.users.GetInfo(context.Background(), d.UserId)
+		if err != nil || info.Role != authV1.Role_user {
+			t.Fatalf("role = %v, %v; want user", info.GetRole(), err)
+		}
+		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+d.UserId+"/role", admin, map[string]string{"role": "admin"}), http.StatusNotFound, code(t7Error.RouteNotFound))
+		if _, err := a.users.CreateAdmin(context.Background(), "admin2", "password1"); !errors.Is(err, user.ErrAdminExists) {
+			t.Fatalf("second admin: %v", err)
+		}
 	})
 
 	t.Run("activation code can be reissued", func(t *testing.T) {
@@ -540,16 +542,6 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		}
 	})
 
-	t.Run("admin changes role", func(t *testing.T) {
-		alice := a.login("alice", "new-pass-alice")
-		a.expect(a.do(http.MethodGet, "/admin/v1/users", alice, nil), http.StatusForbidden, code(t7Error.Forbidden))
-		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/role", admin, map[string]string{"role": "admin"}), http.StatusOK, 3000)
-		// same token, next request: the live role applies
-		a.expect(a.do(http.MethodGet, "/admin/v1/users", alice, nil), http.StatusOK, 3000)
-		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/role", admin, map[string]string{"role": "user"}), http.StatusOK, 3000)
-		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/role", admin, map[string]string{"role": "operator"}), http.StatusBadRequest, code(t7Error.InvalidBody))
-	})
-
 	t.Run("blocking applies at once and ends sessions", func(t *testing.T) {
 		tk := a.loginTokens("alice", "new-pass-alice")
 		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/status", admin, map[string]string{"status": "blocked"}), http.StatusOK, 3000)
@@ -569,7 +561,6 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		_ = json.Unmarshal(r.Data, &me)
 		own := code(t7Error.CannotChangeOwnAccount)
 		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+me.UserId+"/status", admin, map[string]string{"status": "blocked"}), http.StatusBadRequest, own)
-		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+me.UserId+"/role", admin, map[string]string{"role": "user"}), http.StatusBadRequest, own)
 		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+me.UserId, admin, nil), http.StatusBadRequest, own)
 	})
 

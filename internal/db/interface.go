@@ -71,15 +71,8 @@ type UserRepo interface {
 	// ListUsers returns up to limit users with id > afterId ("" for the first
 	// page), ordered by id (creation order: ids are UUIDv7).
 	ListUsers(ctx context.Context, afterId string, limit int) ([]models.User, error)
-	// LockAdminChanges serialises admin changes across instances until the
-	// transaction ends: take it first, inside Transaction, before checking and
-	// changing who is an admin.
-	LockAdminChanges(ctx context.Context) error
-	// UserHasRole reports whether the stored RBAC rules give userId role.
-	UserHasRole(ctx context.Context, userId, role string) (bool, error)
-	// CountUnblockedUsersWithRole counts the users other than exceptUserId that
-	// have role (stored RBAC rules) and aren't blocked.
-	CountUnblockedUsersWithRole(ctx context.Context, role, exceptUserId string) (int64, error)
+	// HasUserWithRole reports whether the stored RBAC rules give anyone role.
+	HasUserWithRole(ctx context.Context, role string) (bool, error)
 	// DeleteUser removes the user with its wallets and balances; history is kept.
 	// It returns ErrWalletNotEmpty, deleting nothing, if any balance isn't zero.
 	DeleteUser(ctx context.Context, userId string) error

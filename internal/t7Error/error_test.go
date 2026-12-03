@@ -67,7 +67,6 @@ func TestCodesAreStable(t *testing.T) {
 		RouteNotFound:          1059,
 		WalletNotEmpty:         1060,
 		CannotChangeOwnAccount: 1061,
-		LastAdmin:              1062,
 		BalanceLimitExceeded:   1063,
 		ReceiverNotActive:      1064,
 	}

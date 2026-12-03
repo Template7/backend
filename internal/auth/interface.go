@@ -36,8 +36,6 @@ type Auth interface {
 
 	GetUserRole(ctx context.Context, userId string) (v1.Role, error)
 	AddUserRole(ctx context.Context, userId string, role v1.Role) error
-	// SetUserRole replaces the user's roles with role.
-	SetUserRole(ctx context.Context, userId string, role v1.Role) error
 	DeleteUserRoles(ctx context.Context, userId string) error
 
 	// SyncRolePolicies makes the stored RBAC policies of role exactly rules.

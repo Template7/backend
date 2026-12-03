@@ -20,7 +20,12 @@ import (
 const statusCacheTtl = 30 * time.Second
 
 type Service interface {
-	// CreateUser creates an initialized account with a default wallet and returns
+	// CreateAdmin creates the one admin account, activated, with a default
+	// wallet (the create-admin command). It returns ErrAdminExists if there is
+	// already an admin.
+	CreateAdmin(ctx context.Context, username, password string) (userId string, err error)
+	// CreateUser creates an initialized account with the user role (req.Role is
+	// ignored: the only admin is made by CreateAdmin) and a default wallet, and returns
 	// its id and a one-time activation code. The code is empty if it couldn't be
 	// stored; issue one with ReissueActivationCode.
 	CreateUser(ctx context.Context, actorId string, req *userV1.CreateUserRequest) (userId string, activationCode string, err error)
@@ -29,8 +34,7 @@ type Service interface {
 	// ActivateUser activates the account if code is its current activation code.
 	ActivateUser(ctx context.Context, actorId, userId string, code string) error
 	// DeleteUser removes the account (actorId is the admin doing it). It is
-	// refused while the user's wallets hold money, for the admin's own account
-	// and for the last active admin.
+	// refused while the user's wallets hold money, and for the admin's own account.
 	DeleteUser(ctx context.Context, actorId, userId string) error
 
 	GetInfo(ctx context.Context, userId string) (*userV1.UserInfoResponse, error)
@@ -42,16 +46,13 @@ type Service interface {
 	// every other session of the user (keepSid is the caller's session).
 	ChangePassword(ctx context.Context, userId, current, next, keepSid string) error
 
-	// admin; actorId is the admin making the change. Admins can't block, delete
-	// or demote themselves, nor the last active admin, so the service can't end
-	// up without one. Admin changes (and creation, activation and new activation
-	// codes) are recorded in the audit log.
+	// admin; actorId is the admin making the change. The admin can't block or
+	// delete their own account. Admin changes (and creation, activation and new
+	// activation codes) are recorded in the audit log.
 
 	// SetStatus changes the account status at once; blocking also ends all the
 	// user's sessions.
 	SetStatus(ctx context.Context, actorId, userId string, status authV1.AccountStatus) error
-	// SetRole replaces the user's role; it applies from the next request.
-	SetRole(ctx context.Context, actorId, userId string, role authV1.Role) error
 	// ListUsers returns one page of users ordered by id; next is the cursor for
 	// the following page, empty on the last.
 	ListUsers(ctx context.Context, cursor string, limit int) (users []Account, next string, err error)

@@ -64,6 +64,8 @@ Other settings worth knowing:
 secret once its tokens expired (access token lifetime, 10 minutes). Refresh tokens are not affected.
 
 RBAC: the `user` role may call every authenticated `/api/v1` route; `admin` may call everything.
+There is exactly one admin, the owner, created once with `create-admin` (see below); every
+account created through the API gets the `user` role, and roles can't be changed.
 The `operator` role exists in the proto but has no permissions, so it can't be assigned yet.
 Role changes are broadcast to other instances over Redis (`casbin:policy-updated`), so every
 replica sees new users' roles without a restart.
@@ -82,10 +84,10 @@ route under `/api/v1` needs no policy change.
 | History | `GET .../history` returns pages oldest first: `?limit=` (1-200, default 50) and `?cursor=` (the `nextCursor` of the previous page; empty on the last page). |
 | Money | Users withdraw from and transfer between wallets; the receiver's account must be activated (blocked or not yet activated: 409, code 1064). Only admins add money: `POST /admin/v1/wallets/{walletId}/deposit`, into any wallet. |
 | Account | `PUT /api/v1/user/password` (current + new password). |
-| Admin | `GET /admin/v1/users` (paged), `PUT /admin/v1/users/{userId}/status` (blocking also ends the user's sessions), `PUT /admin/v1/users/{userId}/role` (`admin` or `user`), `POST /admin/v1/users/{userId}/activation-code` (new code for a not yet activated account). Status and role changes apply on the user's next request. `DELETE /admin/v1/users/{userId}` is refused while the user's wallets hold money (409, code 1060). Admins can't block, delete or demote themselves (400, code 1061), nor the last unblocked admin (409, code 1062); admin changes run one at a time across instances (a PostgreSQL advisory lock), so two admins can't remove each other at once. Ids are UUIDs (v7, so the user list is in creation order); a malformed id is simply not found. |
-| Audit log | `GET /admin/v1/audit-log` lists admin actions newest first: who (`actorId`) did what (`action`: `user.create`, `user.delete`, `user.status`, `user.role`, `user.activate`, `user.activationCode`, `wallet.deposit`) to whom (`targetId`: a user, or a wallet for deposits), with the parameters in `detail` (never passwords or codes). Filter with `?actorId=` / `?targetId=`; page with `?limit=` (1-200, default 50) and `?cursor=`. Entries are written in the same transaction as the change, and kept after users are deleted. |
+| Admin | `GET /admin/v1/users` (paged), `PUT /admin/v1/users/{userId}/status` (blocking also ends the user's sessions), `POST /admin/v1/users/{userId}/activation-code` (new code for a not yet activated account). Status changes apply on the user's next request. `DELETE /admin/v1/users/{userId}` is refused while the user's wallets hold money (409, code 1060). The admin can't block or delete their own account (400, code 1061). Ids are UUIDs (v7, so the user list is in creation order); a malformed id is simply not found. |
+| Audit log | `GET /admin/v1/audit-log` lists admin actions newest first: who (`actorId`) did what (`action`: `user.create`, `user.delete`, `user.status`, `user.activate`, `user.activationCode`, `wallet.deposit`) to whom (`targetId`: a user, or a wallet for deposits), with the parameters in `detail` (never passwords or codes). Filter with `?actorId=` / `?targetId=`; page with `?limit=` (1-200, default 50) and `?cursor=`. Entries are written in the same transaction as the change, and kept after users are deleted. |
 | Limits | Request bodies over 1 MiB get 413; rate limits answer 429 with `Retry-After`. Unknown routes get the JSON error envelope (404, code 1059). |
-| Errors | Numeric codes are stable API (`internal/t7Error/code.go`). New: 1051 receiver wallet not found, 1052 idempotency key reused, 1053 not ready, 1054 invalid refresh token, 1055 session ended, 1056 wrong current password, 1057 too many requests, 1058 body too large, 1059 no such endpoint, 1060 wallets not empty, 1061 own account, 1062 last admin, 1063 balance limit, 1064 receiver not activated. |
+| Errors | Numeric codes are stable API (`internal/t7Error/code.go`). New: 1051 receiver wallet not found, 1052 idempotency key reused, 1053 not ready, 1054 invalid refresh token, 1055 session ended, 1056 wrong current password, 1057 too many requests, 1058 body too large, 1059 no such endpoint, 1060 wallets not empty, 1061 own account, 1063 balance limit, 1064 receiver not activated. |
 
 ## Operations
 
@@ -146,6 +148,20 @@ $ make image
 $ T7_AUTH_JWTSECRET=$(openssl rand -hex 32) docker compose -f build/docker-compose.yaml up   # backend + PostgreSQL + Redis
 $ docker push allensyk/template7-backend:latest
 ```
+
+### The admin account
+
+There is one admin, created once per environment with the same binary and config as the server
+(it connects to PostgreSQL and Redis, and applies pending migrations if `migrateOnStart`):
+
+```
+$ backend create-admin --username <name>                     # prompts for the password twice
+$ printf '%s\n' "$PW" | backend create-admin --username <name>  # scripts: first line of stdin
+$ docker compose -f build/docker-compose.yaml run --rm -T backend create-admin --username <name> < pw.txt
+```
+
+The account is activated at once. The command refuses if an admin already exists, so it never
+overwrites the password; change it later with `PUT /api/v1/user/password`.
 
 The image runs as a non-root user and includes `config/`. Mount over `/backend/config` to
 replace it; pass secrets as env vars.

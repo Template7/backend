@@ -44,7 +44,7 @@ const (
 	codeRouteNotFound
 	codeWalletNotEmpty
 	codeCannotChangeOwnAccount
-	codeLastAdmin
+	_ // retired: LastAdmin
 	codeBalanceLimitExceeded
 	codeReceiverNotActive
 )
@@ -219,12 +219,6 @@ var (
 		Code:    codeCannotChangeOwnAccount,
 		Message: "admins can't block, delete or change the role of their own account",
 		status:  http.StatusBadRequest,
-	}
-
-	LastAdmin = &Error{
-		Code:    codeLastAdmin,
-		Message: "this is the last active admin",
-		status:  http.StatusConflict,
 	}
 
 	BalanceLimitExceeded = &Error{

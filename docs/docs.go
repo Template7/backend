@@ -191,7 +191,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Refused while the user's wallets hold money, for your own account and for the last active admin.",
+                "description": "Refused while the user's wallets hold money, and for your own account.",
                 "produces": [
                     "application/json"
                 ],
@@ -229,7 +229,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "wallets not empty (code 1060) or last active admin (code 1062)",
+                        "description": "wallets not empty (code 1060)",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -333,68 +333,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/v1/users/{userId}/role": {
-            "put": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Replaces the user's role; takes effect on the user's next request.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "V1",
-                    "Admin"
-                ],
-                "summary": "Set role",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "User ID",
-                        "name": "userId",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Request",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpSetUserRoleReq"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Response",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespBase"
-                        }
-                    },
-                    "400": {
-                        "description": "own account (code 1061) or invalid body",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespError"
-                        }
-                    },
-                    "404": {
-                        "description": "user not found",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespError"
-                        }
-                    },
-                    "409": {
-                        "description": "would demote the last active admin (code 1062)",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespError"
-                        }
-                    }
-                }
-            }
-        },
         "/admin/v1/users/{userId}/status": {
             "put": {
                 "security": [
@@ -444,12 +382,6 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "user not found",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespError"
-                        }
-                    },
-                    "409": {
-                        "description": "would block the last active admin (code 1062)",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -1240,7 +1172,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "action": {
-                    "description": "Action: user.create, user.delete, user.status, user.role, user.activate,\nuser.activationCode or wallet.deposit",
+                    "description": "Action: user.create, user.delete, user.status, user.activate,\nuser.activationCode or wallet.deposit",
                     "type": "string",
                     "example": "user.status"
                 },
@@ -1320,7 +1252,6 @@ const docTemplate = `{
             "type": "object",
             "required": [
                 "password",
-                "role",
                 "username"
             ],
             "properties": {
@@ -1340,14 +1271,6 @@ const docTemplate = `{
                     "maxLength": 72,
                     "minLength": 8,
                     "example": "password"
-                },
-                "role": {
-                    "type": "string",
-                    "enum": [
-                        "admin",
-                        "user"
-                    ],
-                    "example": "user"
                 },
                 "username": {
                     "type": "string",
@@ -1776,22 +1699,6 @@ const docTemplate = `{
                 "requestId": {
                     "type": "string",
                     "example": "27c0a70e-59ab-4a94-872c-5f014aaa047f"
-                }
-            }
-        },
-        "types.HttpSetUserRoleReq": {
-            "type": "object",
-            "required": [
-                "role"
-            ],
-            "properties": {
-                "role": {
-                    "type": "string",
-                    "enum": [
-                        "admin",
-                        "user"
-                    ],
-                    "example": "user"
                 }
             }
         },

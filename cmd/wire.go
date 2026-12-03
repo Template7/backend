@@ -41,3 +41,19 @@ func InitializeApp() *App {
 	)
 	return &App{}
 }
+
+func InitializeCli() *Cli {
+	wire.Build(
+		NewCli,
+		config.New,
+		internal.ProvideLogger,
+		internal.ProvideCacheCore,
+		internal.ProvideSqlCore,
+		internal.ProvidePolicyWatcher,
+		db.New,
+		cache.New,
+		auth.New,
+		user.New,
+	)
+	return &Cli{}
+}
