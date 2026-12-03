@@ -81,7 +81,11 @@ func (u *UserController) CreateUser(c *gin.Context) {
 		return
 	}
 
-	userId, actCode, err := u.userService.CreateUser(c.Request.Context(), req.ToProto())
+	actorId, ok := currentUserId(c)
+	if !ok {
+		return
+	}
+	userId, actCode, err := u.userService.CreateUser(c.Request.Context(), actorId, req.ToProto())
 	if err != nil {
 		response.Error(c, err)
 		return
@@ -109,7 +113,11 @@ func (u *UserController) CreateUser(c *gin.Context) {
 // @Security BearerAuth
 // @Router /admin/v1/users/{userId}/activation-code [post]
 func (u *UserController) ReissueActivationCode(c *gin.Context) {
-	code, err := u.userService.ReissueActivationCode(c.Request.Context(), c.Param("userId"))
+	actorId, ok := currentUserId(c)
+	if !ok {
+		return
+	}
+	code, err := u.userService.ReissueActivationCode(c.Request.Context(), actorId, c.Param("userId"))
 	if err != nil {
 		response.Error(c, err)
 		return
@@ -138,7 +146,11 @@ func (u *UserController) ActivateUser(c *gin.Context) {
 		return
 	}
 
-	if err := u.userService.ActivateUser(c.Request.Context(), c.Param("userId"), req.ActivationCode); err != nil {
+	actorId, ok := currentUserId(c)
+	if !ok {
+		return
+	}
+	if err := u.userService.ActivateUser(c.Request.Context(), actorId, c.Param("userId"), req.ActivationCode); err != nil {
 		response.Error(c, err)
 		return
 	}

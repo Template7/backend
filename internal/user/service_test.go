@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Template7/backend/internal/auth"
@@ -19,9 +20,12 @@ import (
 
 var ctx = context.Background()
 
-// fakeRoles keeps roles in memory; failAdd makes AddUserRole fail.
+// fakeRoles keeps roles in memory and, like the casbin adapter, in the
+// casbin_rule table (the admin checks read it); failAdd makes AddUserRole fail.
 type fakeRoles struct {
 	auth.Auth
+	core    *gorm.DB
+	mu      sync.Mutex
 	roles   map[string]authV1.Role
 	failAdd bool
 }
@@ -30,28 +34,36 @@ func (f *fakeRoles) AddUserRole(_ context.Context, userId string, role authV1.Ro
 	if f.failAdd {
 		return errors.New("casbin down")
 	}
-	f.roles[userId] = role
+	f.set(userId, role)
 	return nil
 }
 
 func (f *fakeRoles) DeleteUserRoles(_ context.Context, userId string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	delete(f.roles, userId)
-	return nil
+	return f.core.Exec(`DELETE FROM casbin_rule WHERE ptype = 'g' AND v0 = ?`, userId).Error
 }
 
 func (f *fakeRoles) SetUserRole(_ context.Context, userId string, role authV1.Role) error {
-	f.roles[userId] = role
+	f.set(userId, role)
 	return nil
 }
 
-func (f *fakeRoles) UsersWithRole(_ context.Context, role authV1.Role) ([]string, error) {
-	var ids []string
-	for id, r := range f.roles {
-		if r == role {
-			ids = append(ids, id)
-		}
-	}
-	return ids, nil
+// set replaces userId's role.
+func (f *fakeRoles) set(userId string, role authV1.Role) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.roles[userId] = role
+	f.core.Exec(`DELETE FROM casbin_rule WHERE ptype = 'g' AND v0 = ?`, userId)
+	f.core.Exec(`INSERT INTO casbin_rule (ptype, v0, v1) VALUES ('g', ?, ?)`, userId, role.String())
+}
+
+func (f *fakeRoles) role(userId string) (authV1.Role, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.roles[userId]
+	return r, ok
 }
 
 func (f *fakeRoles) LogoutAll(_ context.Context, _ string, _ string) (int, error) {
@@ -59,7 +71,7 @@ func (f *fakeRoles) LogoutAll(_ context.Context, _ string, _ string) (int, error
 }
 
 func (f *fakeRoles) GetUserRole(_ context.Context, userId string) (authV1.Role, error) {
-	r, ok := f.roles[userId]
+	r, ok := f.role(userId)
 	if !ok {
 		return 0, t7Error.UserHasNoRole
 	}
@@ -76,7 +88,7 @@ type fixture struct {
 func setup(t *testing.T) fixture {
 	t.Helper()
 	client, core := dbtest.New(t)
-	f := fixture{core: core, roles: &fakeRoles{roles: map[string]authV1.Role{}}, cache: cachetest.New()}
+	f := fixture{core: core, roles: &fakeRoles{core: core, roles: map[string]authV1.Role{}}, cache: cachetest.New()}
 	f.svc = New(f.roles, client, f.cache, logger.New("error", "console", "test"))
 	return f
 }
@@ -99,7 +111,7 @@ func wantCode(t *testing.T, err error, want *t7Error.Error) {
 func TestCreateUser_CreatesUserWalletRoleAndCode(t *testing.T) {
 	f := setup(t)
 
-	userId, code, err := f.svc.CreateUser(ctx, newUserReq("alice"))
+	userId, code, err := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 	if err != nil || userId == "" || code == "" {
 		t.Fatalf("create: id=%q code=%q err=%v", userId, code, err)
 	}
@@ -112,17 +124,17 @@ func TestCreateUser_CreatesUserWalletRoleAndCode(t *testing.T) {
 	if n := dbtest.Count(t, f.core, &models.Balance{}); n != int64(len(defaultCurrencies)) {
 		t.Fatalf("balances = %d", n)
 	}
-	if f.roles.roles[userId] != authV1.Role_user {
+	if r, _ := f.roles.role(userId); r != authV1.Role_user {
 		t.Fatal("role not assigned")
 	}
 }
 
 func TestCreateUser_DuplicateUsername(t *testing.T) {
 	f := setup(t)
-	if _, _, err := f.svc.CreateUser(ctx, newUserReq("alice")); err != nil {
+	if _, _, err := f.svc.CreateUser(ctx, operator, newUserReq("alice")); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := f.svc.CreateUser(ctx, newUserReq("alice"))
+	_, _, err := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 	wantCode(t, err, t7Error.UserAlreadyExist)
 	if n := dbtest.Count(t, f.core, &models.Wallet{}); n != 1 {
 		t.Fatalf("wallets = %d, want 1 (no partial second user)", n)
@@ -133,7 +145,7 @@ func TestCreateUser_RoleFailureRollsBackUser(t *testing.T) {
 	f := setup(t)
 	f.roles.failAdd = true
 
-	if _, _, err := f.svc.CreateUser(ctx, newUserReq("alice")); err == nil {
+	if _, _, err := f.svc.CreateUser(ctx, operator, newUserReq("alice")); err == nil {
 		t.Fatal("want error")
 	}
 	if n := dbtest.Count(t, f.core, &models.User{}); n != 0 {
@@ -146,12 +158,12 @@ func TestCreateUser_RoleFailureRollsBackUser(t *testing.T) {
 
 func TestActivateUser_CodeIsOneTime(t *testing.T) {
 	f := setup(t)
-	userId, code, _ := f.svc.CreateUser(ctx, newUserReq("alice"))
+	userId, code, _ := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 
-	wantCode(t, f.svc.ActivateUser(ctx, userId, "wrong"), t7Error.IncorrectVerifyCode)
-	wantCode(t, f.svc.ActivateUser(ctx, userId, ""), t7Error.IncorrectVerifyCode)
+	wantCode(t, f.svc.ActivateUser(ctx, operator, userId, "wrong"), t7Error.IncorrectVerifyCode)
+	wantCode(t, f.svc.ActivateUser(ctx, operator, userId, ""), t7Error.IncorrectVerifyCode)
 
-	if err := f.svc.ActivateUser(ctx, userId, code); err != nil {
+	if err := f.svc.ActivateUser(ctx, operator, userId, code); err != nil {
 		t.Fatal(err)
 	}
 	if status, _ := f.svc.GetStatus(ctx, userId); status != authV1.AccountStatus_activated {
@@ -160,17 +172,17 @@ func TestActivateUser_CodeIsOneTime(t *testing.T) {
 	if f.cache.Has(userId) {
 		t.Fatal("code must be deleted after use")
 	}
-	wantCode(t, f.svc.ActivateUser(ctx, userId, code), t7Error.IncorrectVerifyCode)
+	wantCode(t, f.svc.ActivateUser(ctx, operator, userId, code), t7Error.IncorrectVerifyCode)
 }
 
 func TestDeleteUser(t *testing.T) {
 	f := setup(t)
-	userId, _, _ := f.svc.CreateUser(ctx, newUserReq("alice"))
+	userId, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 
 	if err := f.svc.DeleteUser(ctx, operator, userId); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := f.roles.roles[userId]; ok {
+	if _, ok := f.roles.role(userId); ok {
 		t.Fatal("role must be removed")
 	}
 	if f.cache.Has(userId) {
@@ -183,7 +195,7 @@ func TestDeleteUser(t *testing.T) {
 
 func TestGetInfoAndUpdate(t *testing.T) {
 	f := setup(t)
-	userId, _, _ := f.svc.CreateUser(ctx, newUserReq("alice"))
+	userId, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 
 	if err := f.svc.UpdateInfo(ctx, userId, models.UserInfo{Nickname: "Ali"}); err != nil {
 		t.Fatal(err)
@@ -199,50 +211,50 @@ func TestCreateUser_PasswordOverBcryptLimitIsBadRequest(t *testing.T) {
 	f := setup(t)
 	req := newUserReq("alice")
 	req.Password = strings.Repeat("x", auth.MaxPasswordBytes+1)
-	_, _, err := f.svc.CreateUser(ctx, req)
+	_, _, err := f.svc.CreateUser(ctx, operator, req)
 	wantCode(t, err, t7Error.InvalidBody)
 }
 
 func TestCreateUser_CacheDownStillCreatesThenReissue(t *testing.T) {
 	f := setup(t)
 	f.cache.Down = true
-	userId, code, err := f.svc.CreateUser(ctx, newUserReq("alice"))
+	userId, code, err := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 	if err != nil || userId == "" || code != "" {
 		t.Fatalf("create: id=%q code=%q err=%v; want an id, no code, no error", userId, code, err)
 	}
 
 	f.cache.Down = false
-	code, err = f.svc.ReissueActivationCode(ctx, userId)
+	code, err = f.svc.ReissueActivationCode(ctx, operator, userId)
 	if err != nil || code == "" {
 		t.Fatalf("reissue: %q, %v", code, err)
 	}
-	if err := f.svc.ActivateUser(ctx, userId, code); err != nil {
+	if err := f.svc.ActivateUser(ctx, operator, userId, code); err != nil {
 		t.Fatal(err)
 	}
 	// activated accounts get no new code
-	_, err = f.svc.ReissueActivationCode(ctx, userId)
+	_, err = f.svc.ReissueActivationCode(ctx, operator, userId)
 	wantCode(t, err, t7Error.InvalidBody)
 }
 
 func TestReissueActivationCode_ReplacesOldCode(t *testing.T) {
 	f := setup(t)
-	userId, oldCode, err := f.svc.CreateUser(ctx, newUserReq("alice"))
+	userId, oldCode, err := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	newCode, err := f.svc.ReissueActivationCode(ctx, userId)
+	newCode, err := f.svc.ReissueActivationCode(ctx, operator, userId)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, f.svc.ActivateUser(ctx, userId, oldCode), t7Error.IncorrectVerifyCode)
-	if err := f.svc.ActivateUser(ctx, userId, newCode); err != nil {
+	wantCode(t, f.svc.ActivateUser(ctx, operator, userId, oldCode), t7Error.IncorrectVerifyCode)
+	if err := f.svc.ActivateUser(ctx, operator, userId, newCode); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestGetStatus_CachedAndClearedOnChange(t *testing.T) {
 	f := setup(t)
-	userId, code, err := f.svc.CreateUser(ctx, newUserReq("alice"))
+	userId, code, err := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +270,7 @@ func TestGetStatus_CachedAndClearedOnChange(t *testing.T) {
 	f.core.Model(&models.User{}).Where("id = ?", userId).Update("status", authV1.AccountStatus_initialized)
 
 	// ...while a change made by the service is visible at once
-	if err := f.svc.ActivateUser(ctx, userId, code); err != nil {
+	if err := f.svc.ActivateUser(ctx, operator, userId, code); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := f.svc.GetStatus(ctx, userId); st != authV1.AccountStatus_activated {
@@ -273,7 +285,7 @@ func TestGetStatus_CachedAndClearedOnChange(t *testing.T) {
 
 func TestGetStatus_CacheDownReadsDb(t *testing.T) {
 	f := setup(t)
-	userId, _, err := f.svc.CreateUser(ctx, newUserReq("alice"))
+	userId, _, err := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +297,7 @@ func TestGetStatus_CacheDownReadsDb(t *testing.T) {
 
 func TestDeleteUser_RefusedWhileWalletHoldsMoney(t *testing.T) {
 	f := setup(t)
-	userId, _, _ := f.svc.CreateUser(ctx, newUserReq("alice"))
+	userId, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 	f.core.Exec(`UPDATE balance SET amount = 1 WHERE currency = 'usd'`)
 
 	wantCode(t, f.svc.DeleteUser(ctx, operator, userId), t7Error.WalletNotEmpty)
@@ -297,7 +309,7 @@ func TestDeleteUser_RefusedWhileWalletHoldsMoney(t *testing.T) {
 func TestMalformedIdsAreNotFound(t *testing.T) {
 	f := setup(t)
 	wantCode(t, f.svc.DeleteUser(ctx, operator, "nope"), t7Error.UserNotfound)
-	wantCode(t, f.svc.ActivateUser(ctx, "nope", "code"), t7Error.UserNotfound)
+	wantCode(t, f.svc.ActivateUser(ctx, operator, "nope", "code"), t7Error.UserNotfound)
 	wantCode(t, f.svc.SetStatus(ctx, operator, "nope", authV1.AccountStatus_blocked), t7Error.UserNotfound)
 	wantCode(t, f.svc.SetRole(ctx, operator, "nope", authV1.Role_user), t7Error.UserNotfound)
 	_, err := f.svc.GetInfo(ctx, "nope")
@@ -308,8 +320,8 @@ func TestMalformedIdsAreNotFound(t *testing.T) {
 
 func TestAdminCantChangeOwnAccount(t *testing.T) {
 	f := setup(t)
-	me, _, _ := f.svc.CreateUser(ctx, newUserReq("me"))
-	f.roles.roles[me] = authV1.Role_admin
+	me, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("me"))
+	f.roles.set(me, authV1.Role_admin)
 
 	wantCode(t, f.svc.SetStatus(ctx, me, me, authV1.AccountStatus_blocked), t7Error.CannotChangeOwnAccount)
 	wantCode(t, f.svc.SetRole(ctx, me, me, authV1.Role_user), t7Error.CannotChangeOwnAccount)
@@ -318,10 +330,10 @@ func TestAdminCantChangeOwnAccount(t *testing.T) {
 
 func TestLastActiveAdminIsKept(t *testing.T) {
 	f := setup(t)
-	a, _, _ := f.svc.CreateUser(ctx, newUserReq("a"))
-	b, _, _ := f.svc.CreateUser(ctx, newUserReq("b"))
-	f.roles.roles[a] = authV1.Role_admin
-	f.roles.roles[b] = authV1.Role_admin
+	a, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("a"))
+	b, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("b"))
+	f.roles.set(a, authV1.Role_admin)
+	f.roles.set(b, authV1.Role_admin)
 
 	// two admins: one may demote the other...
 	if err := f.svc.SetRole(ctx, a, b, authV1.Role_user); err != nil {
@@ -338,9 +350,107 @@ func TestLastActiveAdminIsKept(t *testing.T) {
 	}
 
 	// a blocked admin doesn't count as another admin
-	f.roles.roles[b] = authV1.Role_admin
+	f.roles.set(b, authV1.Role_admin)
 	if err := f.svc.SetStatus(ctx, a, b, authV1.AccountStatus_blocked); err != nil {
 		t.Fatal(err)
 	}
 	wantCode(t, f.svc.SetRole(ctx, operator, a, authV1.Role_user), t7Error.LastAdmin)
+}
+
+func TestAdminsRemovingEachOtherAtOnce_OneIsKept(t *testing.T) {
+	for i := 0; i < 5; i++ {
+		f := setup(t)
+		a, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("a"))
+		b, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("b"))
+		f.roles.set(a, authV1.Role_admin)
+		f.roles.set(b, authV1.Role_admin)
+
+		errs := make(chan error, 2)
+		go func() { errs <- f.svc.SetRole(ctx, a, b, authV1.Role_user) }()
+		go func() { errs <- f.svc.SetStatus(ctx, b, a, authV1.AccountStatus_blocked) }()
+		e1, e2 := <-errs, <-errs
+		if (e1 == nil) == (e2 == nil) {
+			t.Fatalf("want exactly one change to pass, got %v and %v", e1, e2)
+		}
+		if e1 != nil {
+			wantCode(t, e1, t7Error.LastAdmin)
+		} else {
+			wantCode(t, e2, t7Error.LastAdmin)
+		}
+	}
+}
+
+type auditRow struct {
+	ActorId, Action, TargetId string
+	Detail                    string
+}
+
+func auditLog(t *testing.T, core *gorm.DB) []auditRow {
+	t.Helper()
+	var rows []auditRow
+	if err := core.Raw(`SELECT actor_id, action, target_id, detail::text AS detail FROM audit_log ORDER BY id`).Scan(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func TestAdminActionsAreAudited(t *testing.T) {
+	f := setup(t)
+	other, _ := dbtest.SeedUser(t, f.core, "other-admin", 0) // so alice isn't the last admin
+	f.roles.set(other, authV1.Role_admin)
+	userId, _, err := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := f.svc.ReissueActivationCode(ctx, operator, userId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.ActivateUser(ctx, operator, userId, code); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.SetRole(ctx, operator, userId, authV1.Role_admin); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.SetStatus(ctx, operator, userId, authV1.AccountStatus_blocked); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.DeleteUser(ctx, operator, userId); err != nil {
+		t.Fatal(err)
+	}
+	// refused changes leave no entry
+	wantCode(t, f.svc.SetStatus(ctx, userId, userId, authV1.AccountStatus_blocked), t7Error.CannotChangeOwnAccount)
+	wantCode(t, f.svc.ActivateUser(ctx, operator, userId, "wrong"), t7Error.IncorrectVerifyCode)
+
+	want := []auditRow{
+		{operator, "user.create", userId, `{"role": "user", "username": "alice"}`},
+		{operator, "user.activationCode", userId, `{}`},
+		{operator, "user.activate", userId, `{}`},
+		{operator, "user.role", userId, `{"role": "admin"}`},
+		{operator, "user.status", userId, `{"status": "blocked"}`},
+		{operator, "user.delete", userId, `{"username": "alice"}`},
+	}
+	got := auditLog(t, f.core)
+	if len(got) != len(want) {
+		t.Fatalf("audit log = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("entry %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	if strings.Contains(got[0].Detail, "pass") || strings.Contains(got[1].Detail, code) {
+		t.Fatal("secrets must not be audited")
+	}
+}
+
+func TestCreateUser_RoleFailureLeavesNoAudit(t *testing.T) {
+	f := setup(t)
+	f.roles.failAdd = true
+	if _, _, err := f.svc.CreateUser(ctx, operator, newUserReq("alice")); err == nil {
+		t.Fatal("want error")
+	}
+	if rows := auditLog(t, f.core); len(rows) != 0 {
+		t.Fatalf("audit log = %+v, want empty", rows)
+	}
 }

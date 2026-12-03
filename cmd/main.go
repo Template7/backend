@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	_ "github.com/Template7/backend/docs"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
+
+	_ "github.com/Template7/backend/docs"
 )
 
 // server timeouts: a slow or idle client can't hold a connection forever
@@ -37,6 +39,18 @@ const (
 // schemes http
 func main() {
 	app := InitializeApp()
+	err := run(app)
+	app.Close()
+	if err != nil {
+		app.Log.WithError(err).Error("server stopped with an error")
+		os.Exit(1)
+	}
+	app.Log.Info("server exited properly")
+}
+
+// run serves until SIGINT/SIGTERM or a server fails, then drains in-flight
+// requests. It returns why the server stopped, if not a signal.
+func run(app *App) error {
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", app.config.Service.Port),
 		Handler:           app.SetupRoutes(),
@@ -46,10 +60,25 @@ func main() {
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
 	}
+	serveErr := make(chan error, 2)
+	serve := func(s *http.Server, name string) {
+		if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- fmt.Errorf("%s server: %w", name, err)
+		}
+	}
 
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
-	go app.CleanIdempotencyKeys(ctx)
+	// background work; waited for before the connections close
+	ctx, stopWork := context.WithCancel(context.Background())
+	var work sync.WaitGroup
+	work.Add(1)
+	go func() {
+		defer work.Done()
+		app.CleanIdempotencyKeys(ctx)
+	}()
+	defer func() {
+		stopWork()
+		work.Wait()
+	}()
 
 	// metrics on their own listener, so they stay off the public port
 	var metricsSrv *http.Server
@@ -59,37 +88,32 @@ func main() {
 			Handler:           MetricsHandler(),
 			ReadHeaderTimeout: readHeaderTimeout,
 		}
-		go func() {
-			if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				app.Log.WithError(err).Error("metrics server stopped")
-			}
-		}()
+		go serve(metricsSrv, "metrics")
 	}
-
-	go func() {
-		app.Log.With("port", app.config.Service.Port).Info("server started")
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			app.Log.WithError(err).Panic(err.Error())
-		}
-	}()
+	app.Log.With("port", app.config.Service.Port).Info("server started")
+	go serve(srv, "api")
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-
-	app.Log.Info("shutdown server")
-	stop()
+	var runErr error
+	select {
+	case sig := <-quit:
+		app.Log.With("signal", sig.String()).Info("shutdown server")
+	case runErr = <-serveErr:
+		app.Log.WithError(runErr).Error("server failed, shutting down")
+	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		app.Log.WithError(err).Panic("fail to shutdown server")
+		// requests still running after the timeout are cut off
+		app.Log.WithError(err).Warn("drain timed out, closing remaining connections")
+		_ = srv.Close()
 	}
 	if metricsSrv != nil {
-		_ = metricsSrv.Shutdown(shutdownCtx)
+		if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+			_ = metricsSrv.Close()
+		}
 	}
-	// free the snowflake node id for the next instance
-	app.ids.Close()
-
-	app.Log.Info("server exited properly")
+	return runErr
 }

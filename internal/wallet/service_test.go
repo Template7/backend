@@ -15,6 +15,7 @@ import (
 	"github.com/Template7/backend/internal/models"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/common/logger"
+	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	v1 "github.com/Template7/protobuf/gen/proto/template7/wallet"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -397,5 +398,38 @@ func TestBalanceLimit(t *testing.T) {
 	}
 	if b := usd(t, f.core, f.bobW); !b.Equal(decimal.NewFromInt(5)) {
 		t.Fatalf("bob = %s, want 5", b)
+	}
+}
+
+func TestTransfer_ReceiverMustBeActivated(t *testing.T) {
+	for _, status := range []authV1.AccountStatus{authV1.AccountStatus_blocked, authV1.AccountStatus_initialized} {
+		f := setup(t)
+		f.core.Model(&models.User{}).Where("id = ?", f.bob).Update("status", status)
+
+		wantCode(t, f.s.Transfer(ctx, xfer(f.alice, f.aliceW, f.bobW, "10")), t7Error.ReceiverNotActive)
+		if got := usd(t, f.core, f.aliceW); !got.Equal(decimal.NewFromInt(100)) {
+			t.Fatalf("%v: sender balance = %s, want unchanged", status, got)
+		}
+	}
+}
+
+func TestDeposit_IsAudited(t *testing.T) {
+	f := setup(t)
+	const admin = "0190a000-0000-7000-8000-0000000ad818"
+	req := dep(admin, f.bobW, "12.5")
+	req.IdempotencyKey = "k1"
+	if err := f.s.Deposit(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Deposit(ctx, req); err != nil { // replay: no second entry
+		t.Fatal(err)
+	}
+	wantCode(t, f.s.Deposit(ctx, dep(admin, nowhere, "1")), t7Error.WalletNotFound)
+
+	var rows []struct{ ActorId, Action, TargetId, Currency, Amount string }
+	f.core.Raw(`SELECT actor_id, action, target_id, detail->>'currency' AS currency, detail->>'amount' AS amount FROM audit_log`).Scan(&rows)
+	if len(rows) != 1 || rows[0].ActorId != admin || rows[0].Action != "wallet.deposit" ||
+		rows[0].TargetId != f.bobW || rows[0].Currency != "usd" || rows[0].Amount != "12.5" {
+		t.Fatalf("audit log = %+v", rows)
 	}
 }

@@ -147,6 +147,7 @@ func (w *WalletController) Withdraw(c *gin.Context) {
 // @Success 200 {object} types.HttpRespBase "Response"
 // @failure 400 {object} types.HttpRespError "invalid body, insufficient balance, or the receiver's balance would pass its maximum (code 1063)"
 // @failure 404 {object} types.HttpRespError "source wallet not found or not owned by the caller (code 1042), or receiver wallet not found (code 1051)"
+// @failure 409 {object} types.HttpRespError "the receiver's account is blocked or not activated (code 1064)"
 // @failure 422 {object} types.HttpRespError "Idempotency-Key reused for a different request"
 // @Security BearerAuth
 // @Router /api/v1/transfer [post]

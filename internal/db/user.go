@@ -45,15 +45,6 @@ func (c *client) ListUsers(ctx context.Context, afterId string, limit int) (user
 	return
 }
 
-func (c *client) CountUnblockedUsers(ctx context.Context, userIds []string) (n int64, err error) {
-	if len(userIds) == 0 {
-		return 0, nil
-	}
-	err = c.db(ctx).Model(&models.User{}).
-		Where("id IN ? AND status <> ?", userIds, authV1.AccountStatus_blocked).Count(&n).Error
-	return
-}
-
 func (c *client) DeleteUser(ctx context.Context, userId string) error {
 	// separate deletes instead of one join-delete: an inner join skips users
 	// without wallet/balance rows. History is kept for audit.

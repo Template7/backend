@@ -80,11 +80,12 @@ route under `/api/v1` needs no policy change.
 | Amounts | Decimal, as a JSON number or string (`12.5`, `"12.50"`). Up to 2 decimal places for usd/ntd/cny, none for jpy; max 100,000,000,000 per operation. A balance can't pass 999,999,999,999.9999: a deposit or transfer that would is refused (400, code 1063). Supported currencies live in `internal/currency`. |
 | Idempotency | Deposit, withdraw and transfer accept an optional `Idempotency-Key` header (max 64 chars). A repeat with the same key succeeds without moving money again; reusing a key for a different request returns 422. Keys are kept 24h. |
 | History | `GET .../history` returns pages oldest first: `?limit=` (1-200, default 50) and `?cursor=` (the `nextCursor` of the previous page; empty on the last page). |
-| Money | Users withdraw from and transfer between wallets. Only admins add money: `POST /admin/v1/wallets/{walletId}/deposit`, into any wallet. |
+| Money | Users withdraw from and transfer between wallets; the receiver's account must be activated (blocked or not yet activated: 409, code 1064). Only admins add money: `POST /admin/v1/wallets/{walletId}/deposit`, into any wallet. |
 | Account | `PUT /api/v1/user/password` (current + new password). |
-| Admin | `GET /admin/v1/users` (paged), `PUT /admin/v1/users/{userId}/status` (blocking also ends the user's sessions), `PUT /admin/v1/users/{userId}/role` (`admin` or `user`), `POST /admin/v1/users/{userId}/activation-code` (new code for a not yet activated account). Status and role changes apply on the user's next request. `DELETE /admin/v1/users/{userId}` is refused while the user's wallets hold money (409, code 1060). Admins can't block, delete or demote themselves (400, code 1061), nor the last unblocked admin (409, code 1062). Ids are UUIDs (v7, so the user list is in creation order); a malformed id is simply not found. |
+| Admin | `GET /admin/v1/users` (paged), `PUT /admin/v1/users/{userId}/status` (blocking also ends the user's sessions), `PUT /admin/v1/users/{userId}/role` (`admin` or `user`), `POST /admin/v1/users/{userId}/activation-code` (new code for a not yet activated account). Status and role changes apply on the user's next request. `DELETE /admin/v1/users/{userId}` is refused while the user's wallets hold money (409, code 1060). Admins can't block, delete or demote themselves (400, code 1061), nor the last unblocked admin (409, code 1062); admin changes run one at a time across instances (a PostgreSQL advisory lock), so two admins can't remove each other at once. Ids are UUIDs (v7, so the user list is in creation order); a malformed id is simply not found. |
+| Audit log | `GET /admin/v1/audit-log` lists admin actions newest first: who (`actorId`) did what (`action`: `user.create`, `user.delete`, `user.status`, `user.role`, `user.activate`, `user.activationCode`, `wallet.deposit`) to whom (`targetId`: a user, or a wallet for deposits), with the parameters in `detail` (never passwords or codes). Filter with `?actorId=` / `?targetId=`; page with `?limit=` (1-200, default 50) and `?cursor=`. Entries are written in the same transaction as the change, and kept after users are deleted. |
 | Limits | Request bodies over 1 MiB get 413; rate limits answer 429 with `Retry-After`. Unknown routes get the JSON error envelope (404, code 1059). |
-| Errors | Numeric codes are stable API (`internal/t7Error/code.go`). New: 1051 receiver wallet not found, 1052 idempotency key reused, 1053 not ready, 1054 invalid refresh token, 1055 session ended, 1056 wrong current password, 1057 too many requests, 1058 body too large, 1059 no such endpoint, 1060 wallets not empty, 1061 own account, 1062 last admin, 1063 balance limit. |
+| Errors | Numeric codes are stable API (`internal/t7Error/code.go`). New: 1051 receiver wallet not found, 1052 idempotency key reused, 1053 not ready, 1054 invalid refresh token, 1055 session ended, 1056 wrong current password, 1057 too many requests, 1058 body too large, 1059 no such endpoint, 1060 wallets not empty, 1061 own account, 1062 last admin, 1063 balance limit, 1064 receiver not activated. |
 
 ## Operations
 
@@ -93,6 +94,11 @@ route under `/api/v1` needs no policy change.
 | `GET /healthz` | Liveness: the process is up. Checks nothing else, so a DB outage doesn't restart pods. |
 | `GET /readyz`  | Readiness: PostgreSQL and Redis answer within 2s, else 503. |
 | `GET :9090/metrics` | Prometheus, on its own port (`service.metricsPort`): `http_request_duration_seconds{method,route,status}` plus Go runtime metrics. |
+
+On SIGINT/SIGTERM the server stops taking connections and gives in-flight requests up to 30s;
+requests still running after that are cut off. It then releases its snowflake node id and closes
+the Redis and PostgreSQL connections. If a listener fails (e.g. the port is taken) the same
+shutdown runs and the process exits with status 1.
 
 Every request is logged once (`request`: method, route, status, latency, client IP). Errors are
 logged with their internal detail; the detail is never sent to clients.

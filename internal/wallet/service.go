@@ -1,13 +1,16 @@
 // Package wallet holds the money rules: ownership, amounts, balances and history.
 // Every call takes the caller's user id and only works on wallets that user owns
-// (transfers may send to any wallet).
+// (transfers may send to the wallet of any activated account).
 package wallet
 
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 	"strings"
+
+	"github.com/Template7/backend/internal/audit"
 
 	"github.com/Template7/backend/internal/currency"
 	"github.com/Template7/backend/internal/db"
@@ -15,6 +18,7 @@ import (
 	"github.com/Template7/backend/internal/models"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/common/logger"
+	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	v1 "github.com/Template7/protobuf/gen/proto/template7/wallet"
 	"github.com/shopspring/decimal"
 )
@@ -25,7 +29,7 @@ type MoneyRequest struct {
 	// deposits are made by admins into any wallet.
 	UserId     string
 	WalletId   string // the wallet to change (transfers: the sender)
-	ToWalletId string // transfers only: the receiver, any wallet
+	ToWalletId string // transfers only: the receiver; its owner must be activated
 	Currency   v1.Currency
 	Amount     string // decimal, e.g. "12.34"; see currency.ParseAmount
 	Note       string
@@ -119,8 +123,15 @@ func (s *service) Deposit(ctx context.Context, req MoneyRequest) error {
 		if err := tx.AddBalance(ctx, req.WalletId, m.Currency, m.Amount); err != nil {
 			return err
 		}
+		historyId := s.ids.Next()
+		entry := audit.Entry(req.UserId, audit.WalletDeposit, req.WalletId, map[string]any{
+			"currency": m.Currency, "amount": m.Amount.String(), "historyId": strconv.FormatInt(historyId, 10),
+		})
+		if err := tx.CreateAuditLog(ctx, entry); err != nil {
+			return err
+		}
 		return tx.CreateDepositHistory(ctx, models.DepositHistory{
-			Id:            s.ids.Next(),
+			Id:            historyId,
 			WalletId:      req.WalletId,
 			Currency:      m.Currency,
 			Amount:        m.Amount,
@@ -194,6 +205,17 @@ func (s *service) Transfer(ctx context.Context, req MoneyRequest) error {
 		}
 		if senderBefore.LessThan(m.Amount) {
 			return t7Error.InsufficientBalance
+		}
+		// share-locked: the receiver can't be blocked until this transfer commits
+		status, err := tx.LockWalletOwnerStatus(ctx, to)
+		if db.IsNotFound(err) {
+			return t7Error.ReceiverWalletNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if status != authV1.AccountStatus_activated {
+			return t7Error.ReceiverNotActive
 		}
 		if receiverBefore.Add(m.Amount).GreaterThan(currency.MaxBalance) {
 			return t7Error.BalanceLimitExceeded.WithDetail("receiver's balance")

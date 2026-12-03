@@ -23,11 +23,11 @@ type Service interface {
 	// CreateUser creates an initialized account with a default wallet and returns
 	// its id and a one-time activation code. The code is empty if it couldn't be
 	// stored; issue one with ReissueActivationCode.
-	CreateUser(ctx context.Context, req *userV1.CreateUserRequest) (userId string, activationCode string, err error)
+	CreateUser(ctx context.Context, actorId string, req *userV1.CreateUserRequest) (userId string, activationCode string, err error)
 	// ReissueActivationCode replaces the activation code of a not yet activated account.
-	ReissueActivationCode(ctx context.Context, userId string) (string, error)
+	ReissueActivationCode(ctx context.Context, actorId, userId string) (string, error)
 	// ActivateUser activates the account if code is its current activation code.
-	ActivateUser(ctx context.Context, userId string, code string) error
+	ActivateUser(ctx context.Context, actorId, userId string, code string) error
 	// DeleteUser removes the account (actorId is the admin doing it). It is
 	// refused while the user's wallets hold money, for the admin's own account
 	// and for the last active admin.
@@ -44,7 +44,8 @@ type Service interface {
 
 	// admin; actorId is the admin making the change. Admins can't block, delete
 	// or demote themselves, nor the last active admin, so the service can't end
-	// up without one.
+	// up without one. Admin changes (and creation, activation and new activation
+	// codes) are recorded in the audit log.
 
 	// SetStatus changes the account status at once; blocking also ends all the
 	// user's sessions.

@@ -14,10 +14,13 @@ import (
 	"github.com/Template7/backend/internal/route/middleware"
 	"github.com/Template7/common/logger"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
+	"github.com/casbin/casbin/v3/persist"
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/redis/go-redis/v9"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
+	"gorm.io/gorm"
 )
 
 const (
@@ -33,10 +36,14 @@ type App struct {
 	userController       *handler.UserController
 	walletController     *handler.WalletController
 	healthController     *handler.HealthController
+	auditController      *handler.AuditController
 	middlewareController *middleware.Controller
 	authService          auth.Auth
 	db                   db.Client
 	ids                  *idgen.Generator
+	sqlCore              *gorm.DB
+	cacheCore            *redis.Client
+	policyWatcher        persist.Watcher
 	config               *config.Config
 	Log                  *logger.Logger
 }
@@ -108,6 +115,7 @@ func (a *App) SetupRoutes() *gin.Engine {
 	adminV1.POST("/users/:userId/activation-code", a.userController.ReissueActivationCode)
 	// money enters the system only through admins (or a payment integration later)
 	adminV1.POST("/wallets/:walletId/deposit", moneyLimit, a.walletController.Deposit)
+	adminV1.GET("/audit-log", a.auditController.ListAuditLog)
 
 	if a.config.Env == "dev" {
 		a.route.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
@@ -170,10 +178,14 @@ func NewApp(
 	userController *handler.UserController,
 	walletController *handler.WalletController,
 	healthController *handler.HealthController,
+	auditController *handler.AuditController,
 	middlewareController *middleware.Controller,
 	authService auth.Auth,
 	db db.Client,
 	ids *idgen.Generator,
+	sqlCore *gorm.DB,
+	cacheCore *redis.Client,
+	policyWatcher persist.Watcher,
 	config *config.Config,
 	log *logger.Logger) *App {
 	return &App{
@@ -181,11 +193,31 @@ func NewApp(
 		userController:       userController,
 		walletController:     walletController,
 		healthController:     healthController,
+		auditController:      auditController,
 		middlewareController: middlewareController,
 		authService:          authService,
 		db:                   db,
 		ids:                  ids,
+		sqlCore:              sqlCore,
+		cacheCore:            cacheCore,
+		policyWatcher:        policyWatcher,
 		config:               config,
 		Log:                  log.WithService("app"),
+	}
+}
+
+// Close releases what the app holds, in dependency order: the snowflake node id
+// (its lease lives in Redis), the policy watcher, then the Redis and Postgres
+// connections. Call it once the servers have stopped.
+func (a *App) Close() {
+	a.ids.Close()
+	a.policyWatcher.Close()
+	if err := a.cacheCore.Close(); err != nil {
+		a.Log.WithError(err).Warn("fail to close redis")
+	}
+	if sqlDb, err := a.sqlCore.DB(); err == nil {
+		if err := sqlDb.Close(); err != nil {
+			a.Log.WithError(err).Warn("fail to close postgres")
+		}
 	}
 }

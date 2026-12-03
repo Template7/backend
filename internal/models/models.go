@@ -4,6 +4,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
@@ -124,3 +125,16 @@ type WalletBalanceHistory struct {
 	CreatedAt     time.Time
 	Note          string
 }
+
+// AuditLog is one admin action. TargetId is a user id, or a wallet id for
+// deposits. Detail is a JSON object with the action's parameters.
+type AuditLog struct {
+	Id        int64 `gorm:"<-:false"` // assigned by the database
+	ActorId   string
+	Action    string
+	TargetId  string
+	Detail    json.RawMessage
+	CreatedAt time.Time `gorm:"<-:false"`
+}
+
+func (AuditLog) TableName() string { return "audit_log" }

@@ -142,16 +142,87 @@ func TestDeleteUser_NotFound(t *testing.T) {
 	}
 }
 
-func TestCountUnblockedUsers(t *testing.T) {
+func TestRoleQueries(t *testing.T) {
 	c, core := dbtest.New(t)
-	u1, _ := dbtest.SeedUser(t, core, "u1", 0)
-	u2, _ := dbtest.SeedUser(t, core, "u2", 0)
-	if err := c.SetUserStatus(ctx, u2, authV1.AccountStatus_blocked); err != nil {
+	a, _ := dbtest.SeedUser(t, core, "a", 0)
+	b, _ := dbtest.SeedUser(t, core, "b", 0)
+	u, _ := dbtest.SeedUser(t, core, "u", 0)
+	for id, role := range map[string]string{a: "admin", b: "admin", u: "user"} {
+		core.Exec(`INSERT INTO casbin_rule (ptype, v0, v1) VALUES ('g', ?, ?)`, id, role)
+	}
+	core.Exec(`INSERT INTO casbin_rule (ptype, v0, v1) VALUES ('g', ?, 'admin')`, missing) // no such user
+
+	if ok, err := c.UserHasRole(ctx, a, "admin"); err != nil || !ok {
+		t.Fatalf("a admin = %v, %v", ok, err)
+	}
+	if ok, _ := c.UserHasRole(ctx, u, "admin"); ok {
+		t.Fatal("u isn't admin")
+	}
+	count := func(except string) int64 {
+		t.Helper()
+		n, err := c.CountUnblockedUsersWithRole(ctx, "admin", except)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(a); n != 1 {
+		t.Fatalf("admins other than a = %d, want 1", n)
+	}
+	if err := c.SetUserStatus(ctx, b, authV1.AccountStatus_blocked); err != nil {
 		t.Fatal(err)
 	}
-	n, err := c.CountUnblockedUsers(ctx, []string{u1, u2, missing})
-	if err != nil || n != 1 {
-		t.Fatalf("count = %d, %v; want 1", n, err)
+	if n := count(a); n != 0 {
+		t.Fatalf("unblocked admins other than a = %d, want 0", n)
+	}
+}
+
+func TestLockWalletOwnerStatus(t *testing.T) {
+	c, core := dbtest.New(t)
+	_, w := dbtest.SeedUser(t, core, "u", 0)
+	err := c.Transaction(ctx, func(tx db.Client) error {
+		st, err := tx.LockWalletOwnerStatus(ctx, w)
+		if err != nil || st != authV1.AccountStatus_activated {
+			t.Fatalf("status = %v, %v", st, err)
+		}
+		if _, err := tx.LockWalletOwnerStatus(ctx, missing); !db.IsNotFound(err) {
+			t.Fatalf("want not found, got %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAuditLog_NewestFirstWithFilters(t *testing.T) {
+	c, _ := dbtest.New(t)
+	actorA, actorB, target := db.NewId(), db.NewId(), db.NewId()
+	for _, e := range []models.AuditLog{
+		{ActorId: actorA, Action: "user.status", TargetId: target, Detail: []byte(`{"status":"blocked"}`)},
+		{ActorId: actorB, Action: "user.role", TargetId: target},
+		{ActorId: actorA, Action: "user.delete", TargetId: db.NewId()},
+	} {
+		if err := c.CreateAuditLog(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	all, err := c.ListAuditLog(ctx, db.AuditFilter{Limit: 10})
+	if err != nil || len(all) != 3 || all[0].Action != "user.delete" || all[2].Action != "user.status" {
+		t.Fatalf("all = %+v, %v", all, err)
+	}
+	if string(all[1].Detail) != "{}" || string(all[2].Detail) != `{"status": "blocked"}` || all[0].CreatedAt.IsZero() {
+		t.Fatalf("detail/created_at not stored: %+v", all)
+	}
+	older, _ := c.ListAuditLog(ctx, db.AuditFilter{BeforeId: all[0].Id, Limit: 1})
+	if len(older) != 1 || older[0].Id != all[1].Id {
+		t.Fatalf("page after newest = %+v", older)
+	}
+	byA, _ := c.ListAuditLog(ctx, db.AuditFilter{ActorId: actorA, Limit: 10})
+	aboutTarget, _ := c.ListAuditLog(ctx, db.AuditFilter{TargetId: target, Limit: 10})
+	if len(byA) != 2 || len(aboutTarget) != 2 {
+		t.Fatalf("by actor = %d, about target = %d; want 2, 2", len(byA), len(aboutTarget))
 	}
 }
 

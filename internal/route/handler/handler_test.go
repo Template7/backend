@@ -57,7 +57,7 @@ type stubUsers struct {
 	got *userV1.CreateUserRequest
 }
 
-func (s *stubUsers) CreateUser(_ context.Context, r *userV1.CreateUserRequest) (string, string, error) {
+func (s *stubUsers) CreateUser(_ context.Context, _ string, r *userV1.CreateUserRequest) (string, string, error) {
 	s.got = r
 	return "u-1", "code", nil
 }

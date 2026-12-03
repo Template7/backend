@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 
+	"github.com/Template7/backend/internal/audit"
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache"
 	"github.com/Template7/backend/internal/db"
@@ -15,7 +16,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func (s *service) CreateUser(ctx context.Context, req *userV1.CreateUserRequest) (string, string, error) {
+func (s *service) CreateUser(ctx context.Context, actorId string, req *userV1.CreateUserRequest) (string, string, error) {
 	hash, err := auth.HashPassword(req.Password)
 	if errors.Is(err, auth.ErrPasswordTooLong) {
 		return "", "", t7Error.InvalidBody.WithDetail(err.Error())
@@ -35,25 +36,36 @@ func (s *service) CreateUser(ctx context.Context, req *userV1.CreateUserRequest)
 	}
 	wallet := models.Wallet{Id: db.NewId(), UserId: userId}
 
+	roleAdded := false
 	err = s.db.Transaction(ctx, func(tx db.Client) error {
 		if err := tx.CreateUser(ctx, user); err != nil {
 			return err
 		}
-		return tx.CreateWallet(ctx, wallet, defaultCurrencies)
+		if err := tx.CreateWallet(ctx, wallet, defaultCurrencies); err != nil {
+			return err
+		}
+		detail := map[string]any{"username": req.Username, "role": req.Role.String()}
+		if err := tx.CreateAuditLog(ctx, audit.Entry(actorId, audit.UserCreate, userId, detail)); err != nil {
+			return err
+		}
+		// casbin writes on its own connection: last, so a failure rolls back the rest
+		if err := s.auth.AddUserRole(ctx, userId, req.Role); err != nil {
+			return err
+		}
+		roleAdded = true
+		return nil
 	})
+	if err != nil && roleAdded {
+		// only the commit failed: the role names a user that doesn't exist
+		if delErr := s.auth.DeleteUserRoles(ctx, userId); delErr != nil {
+			s.log.WithContext(ctx).WithError(delErr).With("userId", userId).Error("fail to remove role of a user that wasn't created")
+		}
+	}
 	if db.IsDuplicate(err) { // username is the only unique column a new user can clash on
 		return "", "", t7Error.UserAlreadyExist
 	}
 	if err != nil {
-		return "", "", t7Error.DbOperationFail.WithDetail(err.Error())
-	}
-
-	// the role lives in casbin, outside the transaction: undo the user if it fails
-	if err := s.auth.AddUserRole(ctx, userId, req.Role); err != nil {
-		if delErr := s.db.DeleteUser(ctx, userId); delErr != nil {
-			s.log.WithContext(ctx).WithError(delErr).With("userId", userId).Error("fail to roll back user after role error")
-		}
-		return "", "", err
+		return "", "", txErr(err)
 	}
 
 	code, err := s.newActivationCode(ctx, userId)
@@ -65,7 +77,7 @@ func (s *service) CreateUser(ctx context.Context, req *userV1.CreateUserRequest)
 	return userId, code, nil
 }
 
-func (s *service) ReissueActivationCode(ctx context.Context, userId string) (string, error) {
+func (s *service) ReissueActivationCode(ctx context.Context, actorId, userId string) (string, error) {
 	u, err := s.getUser(ctx, userId)
 	if err != nil {
 		return "", err
@@ -76,6 +88,10 @@ func (s *service) ReissueActivationCode(ctx context.Context, userId string) (str
 	code, err := s.newActivationCode(ctx, userId)
 	if err != nil {
 		return "", t7Error.RedisOperationFail.WithDetail(err.Error())
+	}
+	if err := s.db.CreateAuditLog(ctx, audit.Entry(actorId, audit.UserActivationCode, userId, nil)); err != nil {
+		// unrecorded, so not handed out; a retry replaces the stored code
+		return "", dbErr(err)
 	}
 	return code, nil
 }
@@ -88,7 +104,7 @@ func (s *service) newActivationCode(ctx context.Context, userId string) (string,
 	return code, nil
 }
 
-func (s *service) ActivateUser(ctx context.Context, userId string, code string) error {
+func (s *service) ActivateUser(ctx context.Context, actorId, userId string, code string) error {
 	if !db.IsId(userId) {
 		return t7Error.UserNotfound
 	}
@@ -103,11 +119,14 @@ func (s *service) ActivateUser(ctx context.Context, userId string, code string) 
 		return t7Error.IncorrectVerifyCode
 	}
 
-	if err := s.db.SetUserStatus(ctx, userId, authV1.AccountStatus_activated); err != nil {
-		if db.IsNotFound(err) {
-			return t7Error.UserNotfound
+	err = s.db.Transaction(ctx, func(tx db.Client) error {
+		if err := tx.SetUserStatus(ctx, userId, authV1.AccountStatus_activated); err != nil {
+			return err
 		}
-		return t7Error.DbOperationFail.WithDetail(err.Error())
+		return tx.CreateAuditLog(ctx, audit.Entry(actorId, audit.UserActivate, userId, nil))
+	})
+	if err != nil {
+		return txErr(err)
 	}
 	s.forgetStatus(ctx, userId)
 
@@ -119,15 +138,20 @@ func (s *service) ActivateUser(ctx context.Context, userId string, code string) 
 }
 
 func (s *service) DeleteUser(ctx context.Context, actorId, userId string) error {
-	if err := s.checkAdminChange(ctx, actorId, userId, true); err != nil {
-		return err
-	}
 	// data first: if it fails, the account keeps working as before
-	if err := s.db.DeleteUser(ctx, userId); err != nil {
-		if errors.Is(err, db.ErrWalletNotEmpty) {
-			return t7Error.WalletNotEmpty
+	err := s.adminChange(ctx, actorId, userId, true, func(tx db.Client) error {
+		u, err := tx.GetUserById(ctx, userId)
+		if err != nil {
+			return err
 		}
-		return dbErr(err)
+		if err := tx.DeleteUser(ctx, userId); err != nil {
+			return err
+		}
+		// the user row is gone; keep the name with the entry
+		return tx.CreateAuditLog(ctx, audit.Entry(actorId, audit.UserDelete, userId, map[string]any{"username": u.Username}))
+	})
+	if err != nil {
+		return err
 	}
 	s.forgetStatus(ctx, userId)
 
