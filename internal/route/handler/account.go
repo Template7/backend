@@ -12,14 +12,14 @@ import (
 // ChangePassword
 // @Summary Change password
 // @Description Checks the current password, stores the new one and ends every other session of the user.
-// @Tags V1,User
+// @Tags User
 // @version 1.0
 // @Param request body types.HttpChangePasswordReq true "Request"
 // @produce json
 // @Success 200 {object} types.HttpRespBase "Response"
 // @failure 400 {object} types.HttpRespError "current password incorrect (code 1056) or invalid body"
 // @Security BearerAuth
-// @Router /api/v1/user/password [put]
+// @Router /api/v1/me/password [put]
 func (u *UserController) ChangePassword(c *gin.Context) {
 	var req types.HttpChangePasswordReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -40,7 +40,7 @@ func (u *UserController) ChangePassword(c *gin.Context) {
 
 // ListUsers
 // @Summary List users
-// @Tags V1,Admin
+// @Tags Admin
 // @version 1.0
 // @Param cursor query string false "nextCursor of the previous page"
 // @Param limit query int false "page size, 1-200 (default 50)"
@@ -72,7 +72,7 @@ func (u *UserController) ListUsers(c *gin.Context) {
 // SetUserStatus
 // @Summary Set account status
 // @Description Takes effect on the user's next request. Blocking also ends all the user's sessions.
-// @Tags V1,Admin
+// @Tags Admin
 // @version 1.0
 // @Param userId path string true "User ID"
 // @Param request body types.HttpSetUserStatusReq true "Request"
@@ -103,7 +103,7 @@ func (u *UserController) SetUserStatus(c *gin.Context) {
 // LogoutAll
 // @Summary Log out everywhere
 // @Description Ends every session of the caller, this one included.
-// @Tags V1,Login
+// @Tags Auth
 // @version 1.0
 // @produce json
 // @Success 200 {object} types.HttpLogoutAllResp "Response"

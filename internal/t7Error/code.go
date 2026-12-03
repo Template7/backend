@@ -47,9 +47,9 @@ const (
 	_ // retired: LastAdmin
 	codeBalanceLimitExceeded
 	codeReceiverNotActive
-	codeTooManyPendingDeposits
-	codeDepositRequestNotFound
-	codeDepositRequestNotPending
+	codeTooManyPendingRequests
+	codeRequestNotFound
+	codeRequestNotPending
 )
 
 var (
@@ -236,21 +236,21 @@ var (
 		status:  http.StatusConflict,
 	}
 
-	TooManyPendingDeposits = &Error{
-		Code:    codeTooManyPendingDeposits,
-		Message: "too many deposit requests waiting for approval",
+	TooManyPendingRequests = &Error{
+		Code:    codeTooManyPendingRequests,
+		Message: "too many requests of this kind waiting for approval",
 		status:  http.StatusConflict,
 	}
 
-	DepositRequestNotFound = &Error{
-		Code:    codeDepositRequestNotFound,
-		Message: "deposit request not found",
+	RequestNotFound = &Error{
+		Code:    codeRequestNotFound,
+		Message: "request not found",
 		status:  http.StatusNotFound,
 	}
 
-	DepositRequestNotPending = &Error{
-		Code:    codeDepositRequestNotPending,
-		Message: "the deposit request was already approved, rejected or cancelled",
+	RequestNotPending = &Error{
+		Code:    codeRequestNotPending,
+		Message: "the request was already approved, rejected or cancelled",
 		status:  http.StatusConflict,
 	}
 

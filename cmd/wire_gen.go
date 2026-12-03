@@ -12,6 +12,7 @@ import (
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache"
 	"github.com/Template7/backend/internal/config"
+	"github.com/Template7/backend/internal/dashboard"
 	"github.com/Template7/backend/internal/db"
 	"github.com/Template7/backend/internal/route/handler"
 	"github.com/Template7/backend/internal/route/middleware"
@@ -43,8 +44,10 @@ func InitializeApp() *App {
 	healthController := handler.NewHealthController(client, cacheInterface)
 	auditService := audit.New(client)
 	auditController := handler.NewAuditController(auditService)
+	dashboardService := dashboard.New(client)
+	dashboardController := handler.NewDashboardController(dashboardService)
 	controller := middleware.New(service, authAuth, cacheInterface, configConfig, logger)
-	app := NewApp(authController, userController, walletController, healthController, auditController, controller, authAuth, client, generator, gormDB, redisClient, watcher, configConfig, logger)
+	app := NewApp(authController, userController, walletController, healthController, auditController, dashboardController, controller, authAuth, client, generator, gormDB, redisClient, watcher, configConfig, logger)
 	return app
 }
 

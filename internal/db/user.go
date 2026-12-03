@@ -67,9 +67,9 @@ func (c *client) DeleteUser(ctx context.Context, userId string) error {
 		if err := tx.Where("user_id = ?", userId).Delete(&models.Wallet{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&models.DepositRequest{}).
-			Where("user_id = ? AND status = ?", userId, models.DepositPending).
-			Updates(map[string]interface{}{"status": models.DepositCancelled, "reviewed_at": gorm.Expr("now()")}).Error; err != nil {
+		if err := tx.Model(&models.WalletRequest{}).
+			Where("user_id = ? AND status = ?", userId, models.RequestPending).
+			Updates(map[string]interface{}{"status": models.RequestCancelled, "reviewed_at": gorm.Expr("now()")}).Error; err != nil {
 			return err
 		}
 		return checkFound(tx.Where("id = ?", userId).Delete(&models.User{}))

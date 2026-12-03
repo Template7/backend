@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/Template7/backend/internal/db"
 	"github.com/Template7/backend/internal/db/dbtest"
@@ -308,12 +309,12 @@ func TestListUsers_PagesInCreationOrder(t *testing.T) {
 	}
 }
 
-func TestDeleteUser_CancelsPendingDepositRequests(t *testing.T) {
+func TestDeleteUser_CancelsPendingWalletRequests(t *testing.T) {
 	c, core := dbtest.New(t)
 	u, w := dbtest.SeedUser(t, core, "u", 0)
-	for i, st := range []string{models.DepositPending, models.DepositRejected} {
-		if err := c.CreateDepositRequest(ctx, models.DepositRequest{
-			Id: int64(i + 1), UserId: u, WalletId: w, Currency: "usd", Amount: decimal.NewFromInt(1), Status: st,
+	for i, st := range []string{models.RequestPending, models.RequestRejected} {
+		if err := c.CreateWalletRequest(ctx, models.WalletRequest{
+			Id: int64(i + 1), Kind: models.RequestWithdraw, UserId: u, WalletId: w, Currency: "usd", Amount: decimal.NewFromInt(1), Status: st,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -321,8 +322,80 @@ func TestDeleteUser_CancelsPendingDepositRequests(t *testing.T) {
 	if err := c.DeleteUser(ctx, u); err != nil {
 		t.Fatal(err)
 	}
-	rows, _ := c.ListDepositRequests(ctx, db.DepositRequestFilter{UserId: u, Limit: 10})
-	if len(rows) != 2 || rows[0].Status != models.DepositRejected || rows[1].Status != models.DepositCancelled || rows[1].ReviewedAt == nil {
+	rows, _ := c.ListWalletRequests(ctx, db.WalletRequestFilter{Kind: models.RequestWithdraw, UserId: u, Limit: 10})
+	if len(rows) != 2 || rows[0].Status != models.RequestRejected || rows[1].Status != models.RequestCancelled || rows[1].ReviewedAt == nil {
 		t.Fatalf("requests after delete = %+v", rows)
+	}
+}
+
+func TestDashboardQueries(t *testing.T) {
+	c, core := dbtest.New(t)
+	alice, aliceWallet := dbtest.SeedUser(t, core, "alice", 100)
+	_, bobWallet := dbtest.SeedUser(t, core, "bob", 0)
+	admin, _ := dbtest.SeedUser(t, core, "root", 7)
+	if err := core.Exec(`INSERT INTO casbin_rule (ptype, v0, v1) VALUES ('g', ?, 'admin')`, admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetUserStatus(ctx, alice, authV1.AccountStatus_blocked); err != nil {
+		t.Fatal(err)
+	}
+
+	byStatus, err := c.CountUsersByStatus(ctx)
+	if err != nil || byStatus[authV1.AccountStatus_activated] != 1 || byStatus[authV1.AccountStatus_blocked] != 1 || len(byStatus) != 2 {
+		t.Fatalf("users by status = %v, %v (admin must not count)", byStatus, err)
+	}
+
+	bal, err := c.SumBalances(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range bal {
+		if b.Currency == "usd" && (b.Count != 2 || !b.Amount.Equal(decimal.NewFromInt(107))) {
+			t.Fatalf("usd total = %+v", b)
+		}
+	}
+
+	now := time.Now().UTC()
+	yesterday := now.AddDate(0, 0, -1)
+	mustCreate := func(v interface{}) {
+		if err := core.Create(v).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustCreate(&models.DepositHistory{Id: 1, WalletId: aliceWallet, Currency: "usd", Amount: decimal.NewFromInt(10), CreatedAt: now})
+	mustCreate(&models.DepositHistory{Id: 2, WalletId: aliceWallet, Currency: "usd", Amount: decimal.NewFromInt(5), CreatedAt: now})
+	mustCreate(&models.WithdrawHistory{Id: 3, WalletId: aliceWallet, Currency: "jpy", Amount: decimal.NewFromInt(300), CreatedAt: yesterday})
+	mustCreate(&models.TransferHistory{Id: 4, FromWalletId: aliceWallet, ToWalletId: bobWallet, Currency: "usd", Amount: decimal.NewFromInt(1), CreatedAt: now.AddDate(0, 0, -10)})
+	mustCreate(&models.WalletRequest{Id: 5, Kind: models.RequestDeposit, UserId: alice, WalletId: aliceWallet, Currency: "usd", Amount: decimal.NewFromInt(9), Status: models.RequestPending})
+	mustCreate(&models.WalletRequest{Id: 6, Kind: models.RequestDeposit, UserId: alice, WalletId: aliceWallet, Currency: "usd", Amount: decimal.NewFromInt(4), Status: models.RequestRejected})
+	mustCreate(&models.WalletRequest{Id: 7, Kind: models.RequestWithdraw, UserId: alice, WalletId: aliceWallet, Currency: "usd", Amount: decimal.NewFromInt(2), Status: models.RequestPending})
+
+	pending, err := c.SumPendingWalletRequests(ctx, models.RequestDeposit)
+	if err != nil || len(pending) != 1 || pending[0].Count != 1 || !pending[0].Amount.Equal(decimal.NewFromInt(9)) {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+
+	from := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 0, 0, 0, 0, time.UTC)
+	flows, err := c.DailyFlows(ctx, from, from.AddDate(0, 0, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []models.DailyFlow{
+		{Day: yesterday.Format("2006-01-02"), Kind: "withdraw", Currency: "jpy", Count: 1, Amount: decimal.NewFromInt(300)},
+		{Day: now.Format("2006-01-02"), Kind: "deposit", Currency: "usd", Count: 2, Amount: decimal.NewFromInt(15)},
+	}
+	if len(flows) != len(want) {
+		t.Fatalf("flows = %+v (the old transfer is out of range)", flows)
+	}
+	for i := range want {
+		if flows[i].Day != want[i].Day || flows[i].Kind != want[i].Kind || flows[i].Currency != want[i].Currency ||
+			flows[i].Count != want[i].Count || !flows[i].Amount.Equal(want[i].Amount) {
+			t.Fatalf("flow %d = %+v, want %+v", i, flows[i], want[i])
+		}
+	}
+
+	newUsers, err := c.DailyNewUsers(ctx, from, from.AddDate(0, 0, 2))
+	if err != nil || len(newUsers) != 1 || newUsers[0].Count != 2 || newUsers[0].Day != now.Format("2006-01-02") {
+		t.Fatalf("new users = %+v, %v", newUsers, err)
 	}
 }

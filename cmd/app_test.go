@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Template7/backend/internal/audit"
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache/cachetest"
 	"github.com/Template7/backend/internal/config"
+	"github.com/Template7/backend/internal/dashboard"
 	"github.com/Template7/backend/internal/db/dbtest"
 	"github.com/Template7/backend/internal/idgen"
 	"github.com/Template7/backend/internal/route/handler"
@@ -57,6 +59,7 @@ func newTestApp(t *testing.T) *testApp {
 		handler.NewWalletController(walletSvc),
 		handler.NewHealthController(client, mem),
 		handler.NewAuditController(audit.New(client)),
+		handler.NewDashboardController(dashboard.New(client)),
 		middleware.New(userSvc, authSvc, mem, cfg, log),
 		authSvc, client, ids, core, nil, nil, cfg, log) // Close isn't called in tests
 	return &testApp{t: t, router: app.SetupRoutes(), users: userSvc, cache: mem}
@@ -112,7 +115,7 @@ func (a *testApp) login(username, password string) string {
 // createUser creates (and optionally activates) a user through the admin API.
 func (a *testApp) createUser(adminToken, username string, activate bool) {
 	a.t.Helper()
-	r := a.do(http.MethodPost, "/admin/v1/user", adminToken, map[string]string{
+	r := a.do(http.MethodPost, "/admin/v1/users", adminToken, map[string]string{
 		"username": username, "password": "pass-" + username, "role": "user",
 	})
 	a.expect(r, http.StatusOK, 3000)
@@ -127,7 +130,7 @@ func (a *testApp) createUser(adminToken, username string, activate bool) {
 
 func (a *testApp) walletId(token string) string {
 	a.t.Helper()
-	r := a.do(http.MethodGet, "/api/v1/user/wallets", token, nil)
+	r := a.do(http.MethodGet, "/api/v1/me/wallets", token, nil)
 	a.expect(r, http.StatusOK, 3000)
 	var ws []struct{ Id string }
 	_ = json.Unmarshal(r.Data, &ws)
@@ -152,6 +155,16 @@ func (a *testApp) usd(token, walletId string) string {
 	}
 	a.t.Fatalf("no usd balance in %s", r.Data)
 	return ""
+}
+
+// withdraw asks for a withdrawal as the user and approves it as the admin.
+func (a *testApp) withdraw(adminToken, token, walletId string, amount int) {
+	a.t.Helper()
+	r := a.do(http.MethodPost, "/api/v1/wallets/"+walletId+"/withdraw-requests", token, map[string]interface{}{"currency": "usd", "amount": amount})
+	a.expect(r, http.StatusOK, 3000)
+	var req struct{ Id string }
+	_ = json.Unmarshal(r.Data, &req)
+	a.expect(a.do(http.MethodPost, "/admin/v1/withdraw-requests/"+req.Id+"/approve", adminToken, nil), http.StatusOK, 3000)
 }
 
 func code(e *t7Error.Error) int { return int(e.Code) }
@@ -181,12 +194,12 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	t.Run("no or bad token is 401", func(t *testing.T) {
-		a.expect(a.do(http.MethodGet, "/api/v1/user/info", "", nil), http.StatusUnauthorized, code(t7Error.InvalidToken))
-		a.expect(a.do(http.MethodGet, "/api/v1/user/info", "garbage", nil), http.StatusUnauthorized, code(t7Error.InvalidToken))
+		a.expect(a.do(http.MethodGet, "/api/v1/me", "", nil), http.StatusUnauthorized, code(t7Error.InvalidToken))
+		a.expect(a.do(http.MethodGet, "/api/v1/me", "garbage", nil), http.StatusUnauthorized, code(t7Error.InvalidToken))
 	})
 
 	t.Run("user on admin route is 403", func(t *testing.T) {
-		a.expect(a.do(http.MethodPost, "/admin/v1/user", alice, map[string]string{"username": "x", "password": "y", "role": "user"}), http.StatusForbidden, code(t7Error.Forbidden))
+		a.expect(a.do(http.MethodPost, "/admin/v1/users", alice, map[string]string{"username": "x", "password": "y", "role": "user"}), http.StatusForbidden, code(t7Error.Forbidden))
 	})
 
 	t.Run("only admins deposit", func(t *testing.T) {
@@ -197,7 +210,7 @@ func TestEndToEnd(t *testing.T) {
 
 	t.Run("money flow", func(t *testing.T) {
 		a.expect(a.do(http.MethodPost, "/admin/v1/wallets/"+aliceWallet+"/deposit", admin, map[string]interface{}{"currency": "usd", "amount": 100}), http.StatusOK, 3000)
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw", alice, map[string]interface{}{"currency": "usd", "amount": 30}), http.StatusOK, 3000)
+		a.withdraw(admin, alice, aliceWallet, 30)
 		a.expect(a.do(http.MethodPost, "/api/v1/transfer", alice, map[string]interface{}{
 			"fromWalletId": aliceWallet, "toWalletId": bobWallet, "currency": "usd", "amount": 50,
 		}), http.StatusOK, 3000)
@@ -219,14 +232,14 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	t.Run("insufficient balance is 400", func(t *testing.T) {
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw", alice, map[string]interface{}{"currency": "usd", "amount": 1000}),
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw-requests", alice, map[string]interface{}{"currency": "usd", "amount": 1000}),
 			http.StatusBadRequest, code(t7Error.InsufficientBalance))
 	})
 
 	t.Run("someone else's wallet is 404", func(t *testing.T) {
 		nf := code(t7Error.WalletNotFound)
 		a.expect(a.do(http.MethodGet, "/api/v1/wallets/"+bobWallet, alice, nil), http.StatusNotFound, nf)
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+bobWallet+"/withdraw", alice, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusNotFound, nf)
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+bobWallet+"/withdraw-requests", alice, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusNotFound, nf)
 		a.expect(a.do(http.MethodGet, "/api/v1/wallets/"+bobWallet+"/history", alice, nil), http.StatusNotFound, nf)
 		a.expect(a.do(http.MethodPost, "/api/v1/transfer", alice, map[string]interface{}{
 			"fromWalletId": bobWallet, "toWalletId": aliceWallet, "currency": "usd", "amount": 1,
@@ -238,7 +251,7 @@ func TestEndToEnd(t *testing.T) {
 
 	t.Run("not activated is 403 for money routes", func(t *testing.T) {
 		carolWallet := a.walletId(carol) // initialized users may read
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+carolWallet+"/withdraw", carol, map[string]interface{}{"currency": "usd", "amount": 1}),
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+carolWallet+"/withdraw-requests", carol, map[string]interface{}{"currency": "usd", "amount": 1}),
 			http.StatusForbidden, code(t7Error.AccountNotActivated))
 	})
 
@@ -261,21 +274,21 @@ func TestEndToEnd(t *testing.T) {
 	t.Run("user role may call every user route", func(t *testing.T) {
 		// policies are generated from the route table; spot-check a few
 		a.expect(a.do(http.MethodGet, "/api/v1/wallets/"+aliceWallet+"/currencies/usd/history", alice, nil), http.StatusOK, 3000)
-		a.expect(a.do(http.MethodPut, "/api/v1/user/info", alice, map[string]string{"nickname": "Ali"}), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodPut, "/api/v1/me", alice, map[string]string{"nickname": "Ali"}), http.StatusOK, 3000)
 	})
 
 	t.Run("deleted user's token stops working", func(t *testing.T) {
-		r := a.do(http.MethodGet, "/api/v1/user/info", bob, nil)
+		r := a.do(http.MethodGet, "/api/v1/me", bob, nil)
 		a.expect(r, http.StatusOK, 3000)
 		var info struct{ UserId string }
 		_ = json.Unmarshal(r.Data, &info)
 
 		// not while the wallet holds money
 		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+info.UserId, admin, nil), http.StatusConflict, code(t7Error.WalletNotEmpty))
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+bobWallet+"/withdraw", bob, map[string]interface{}{"currency": "usd", "amount": 50}), http.StatusOK, 3000)
+		a.withdraw(admin, bob, bobWallet, 50)
 
 		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+info.UserId, admin, nil), http.StatusOK, 3000)
-		a.expect(a.do(http.MethodGet, "/api/v1/user/info", bob, nil), http.StatusUnauthorized, code(t7Error.InvalidToken))
+		a.expect(a.do(http.MethodGet, "/api/v1/me", bob, nil), http.StatusUnauthorized, code(t7Error.InvalidToken))
 		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+info.UserId, admin, nil), http.StatusNotFound, code(t7Error.UserNotfound))
 	})
 }
@@ -328,11 +341,11 @@ func TestEndToEnd_Refinements(t *testing.T) {
 	aliceWallet, bobWallet := a.walletId(alice), a.walletId(a.login("bob", "pass-bob"))
 
 	t.Run("Bearer prefix is accepted", func(t *testing.T) {
-		a.expect(a.do(http.MethodGet, "/api/v1/user/info", "Bearer "+alice, nil), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodGet, "/api/v1/me", "Bearer "+alice, nil), http.StatusOK, 3000)
 	})
 
 	t.Run("request id comes back as a header", func(t *testing.T) {
-		w := a.raw(http.MethodGet, "/api/v1/user/info", map[string]string{"Authorization": "Bearer " + alice}, nil)
+		w := a.raw(http.MethodGet, "/api/v1/me", map[string]string{"Authorization": "Bearer " + alice}, nil)
 		var body struct{ RequestId string }
 		_ = json.Unmarshal(w.Body.Bytes(), &body)
 		if h := w.Header().Get("X-Request-Id"); h == "" || h != body.RequestId {
@@ -356,7 +369,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 	})
 
 	t.Run("users created through the API are never admins", func(t *testing.T) {
-		r := a.do(http.MethodPost, "/admin/v1/user", admin, map[string]string{"username": "eve", "password": "password1", "role": "admin"})
+		r := a.do(http.MethodPost, "/admin/v1/users", admin, map[string]string{"username": "eve", "password": "password1", "role": "admin"})
 		a.expect(r, http.StatusOK, 3000)
 		var d struct{ UserId string }
 		_ = json.Unmarshal(r.Data, &d)
@@ -371,7 +384,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 	})
 
 	t.Run("activation code can be reissued", func(t *testing.T) {
-		r := a.do(http.MethodPost, "/admin/v1/user", admin, map[string]string{"username": "carol", "password": "pass-carol", "role": "user"})
+		r := a.do(http.MethodPost, "/admin/v1/users", admin, map[string]string{"username": "carol", "password": "pass-carol", "role": "user"})
 		a.expect(r, http.StatusOK, 3000)
 		var d struct{ UserId string }
 		_ = json.Unmarshal(r.Data, &d)
@@ -432,15 +445,15 @@ func TestEndToEnd_Refinements(t *testing.T) {
 		a.expect(a.do(http.MethodPost, "/api/v1/logout", "Bearer "+tk.AccessToken, nil), http.StatusOK, 3000)
 
 		// sensitive routes check the session at once
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw", tk.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw-requests", tk.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
 			http.StatusUnauthorized, code(t7Error.SessionEnded))
 		// reads only verify the token, so it works until it expires (10 min)
-		a.expect(a.do(http.MethodGet, "/api/v1/user/info", tk.AccessToken, nil), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodGet, "/api/v1/me", tk.AccessToken, nil), http.StatusOK, 3000)
 		// and the refresh token is dead
 		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken}),
 			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
 		// other sessions are unaffected
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw", alice, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw-requests", alice, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusOK, 3000)
 	})
 
 	t.Run("refresh rotates and detects replay", func(t *testing.T) {
@@ -453,7 +466,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 		a.expect(r, http.StatusOK, 3000)
 		var next loginData
 		_ = json.Unmarshal(r.Data, &next)
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw", next.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw-requests", next.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusOK, 3000)
 
 		// a retry of the same refresh (lost response) gets the same refresh token
 		r = a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken})
@@ -473,7 +486,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
 		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": third.RefreshToken}),
 			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
-		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw", third.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+aliceWallet+"/withdraw-requests", third.AccessToken, map[string]interface{}{"currency": "usd", "amount": 1}),
 			http.StatusUnauthorized, code(t7Error.SessionEnded))
 	})
 }
@@ -484,7 +497,7 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 	a.createUser(admin, "alice", true)
 
 	t.Run("bare token is rejected", func(t *testing.T) {
-		w := a.raw(http.MethodGet, "/api/v1/user/info", map[string]string{"Authorization": admin}, nil)
+		w := a.raw(http.MethodGet, "/api/v1/me", map[string]string{"Authorization": admin}, nil)
 		if w.Code != http.StatusUnauthorized {
 			t.Fatalf("bare token: %d", w.Code)
 		}
@@ -494,9 +507,9 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		phone := a.loginTokens("alice", "pass-alice")
 		laptop := a.loginTokens("alice", "pass-alice")
 
-		a.expect(a.do(http.MethodPut, "/api/v1/user/password", laptop.AccessToken, map[string]string{"currentPassword": "wrong", "newPassword": "new-pass-alice"}),
+		a.expect(a.do(http.MethodPut, "/api/v1/me/password", laptop.AccessToken, map[string]string{"currentPassword": "wrong", "newPassword": "new-pass-alice"}),
 			http.StatusBadRequest, code(t7Error.WrongPassword))
-		a.expect(a.do(http.MethodPut, "/api/v1/user/password", laptop.AccessToken, map[string]string{"currentPassword": "pass-alice", "newPassword": "new-pass-alice"}),
+		a.expect(a.do(http.MethodPut, "/api/v1/me/password", laptop.AccessToken, map[string]string{"currentPassword": "pass-alice", "newPassword": "new-pass-alice"}),
 			http.StatusOK, 3000)
 
 		// the phone session is gone, the laptop (where it was changed) stays
@@ -545,7 +558,7 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 	t.Run("blocking applies at once and ends sessions", func(t *testing.T) {
 		tk := a.loginTokens("alice", "new-pass-alice")
 		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/status", admin, map[string]string{"status": "blocked"}), http.StatusOK, 3000)
-		a.expect(a.do(http.MethodGet, "/api/v1/user/info", tk.AccessToken, nil), http.StatusForbidden, code(t7Error.BlockedAccount))
+		a.expect(a.do(http.MethodGet, "/api/v1/me", tk.AccessToken, nil), http.StatusForbidden, code(t7Error.BlockedAccount))
 		a.expect(a.do(http.MethodPost, "/api/v1/login/refresh", "", map[string]string{"refreshToken": tk.RefreshToken}),
 			http.StatusUnauthorized, code(t7Error.InvalidRefreshToken))
 
@@ -555,7 +568,7 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 	})
 
 	t.Run("admins can't lock themselves out", func(t *testing.T) {
-		r := a.do(http.MethodGet, "/api/v1/user/info", admin, nil)
+		r := a.do(http.MethodGet, "/api/v1/me", admin, nil)
 		a.expect(r, http.StatusOK, 3000)
 		var me struct{ UserId string }
 		_ = json.Unmarshal(r.Data, &me)
@@ -591,13 +604,13 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		if got := a.usd(frank, frankWallet); got != "40" {
 			t.Fatalf("balance after approval = %s", got)
 		}
-		a.expect(a.do(http.MethodPost, "/admin/v1/deposit-requests/"+req.Id+"/approve", admin, nil), http.StatusConflict, code(t7Error.DepositRequestNotPending))
+		a.expect(a.do(http.MethodPost, "/admin/v1/deposit-requests/"+req.Id+"/approve", admin, nil), http.StatusConflict, code(t7Error.RequestNotPending))
 
 		// a rejection shows its reason to the user
 		r = a.do(http.MethodPost, "/api/v1/wallets/"+frankWallet+"/deposit-requests", frank, map[string]interface{}{"currency": "usd", "amount": 5})
 		_ = json.Unmarshal(r.Data, &req)
 		a.expect(a.do(http.MethodPost, "/admin/v1/deposit-requests/"+req.Id+"/reject", admin, map[string]string{"reason": "no transfer found"}), http.StatusOK, 3000)
-		r = a.do(http.MethodGet, "/api/v1/deposit-requests", frank, nil)
+		r = a.do(http.MethodGet, "/api/v1/me/deposit-requests", frank, nil)
 		a.expect(r, http.StatusOK, 3000)
 		var mine []struct{ Status, ReviewNote string }
 		_ = json.Unmarshal(r.Data, &mine)
@@ -608,10 +621,82 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		// cancel, and the reject body is optional
 		r = a.do(http.MethodPost, "/api/v1/wallets/"+frankWallet+"/deposit-requests", frank, map[string]interface{}{"currency": "usd", "amount": 5})
 		_ = json.Unmarshal(r.Data, &req)
-		a.expect(a.do(http.MethodPost, "/api/v1/deposit-requests/"+req.Id+"/cancel", frank, nil), http.StatusOK, 3000)
+		a.expect(a.do(http.MethodPost, "/api/v1/me/deposit-requests/"+req.Id+"/cancel", frank, nil), http.StatusOK, 3000)
 		r = a.do(http.MethodPost, "/api/v1/wallets/"+frankWallet+"/deposit-requests", frank, map[string]interface{}{"currency": "usd", "amount": 5})
 		_ = json.Unmarshal(r.Data, &req)
 		a.expect(a.do(http.MethodPost, "/admin/v1/deposit-requests/"+req.Id+"/reject", admin, nil), http.StatusOK, 3000)
+	})
+
+	t.Run("withdrawals wait for the admin", func(t *testing.T) {
+		a.createUser(admin, "hank", true)
+		hank := a.login("hank", "pass-hank")
+		hankWallet := a.walletId(hank)
+		a.expect(a.do(http.MethodPost, "/admin/v1/wallets/"+hankWallet+"/deposit", admin, map[string]interface{}{"currency": "usd", "amount": 20}), http.StatusOK, 3000)
+
+		// there is no direct withdrawal any more
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+hankWallet+"/withdraw", hank, map[string]interface{}{"currency": "usd", "amount": 1}), http.StatusNotFound, code(t7Error.RouteNotFound))
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+hankWallet+"/withdraw-requests", hank, map[string]interface{}{"currency": "usd", "amount": 21}),
+			http.StatusBadRequest, code(t7Error.InsufficientBalance))
+
+		r := a.do(http.MethodPost, "/api/v1/wallets/"+hankWallet+"/withdraw-requests", hank, map[string]interface{}{"currency": "usd", "amount": 8})
+		a.expect(r, http.StatusOK, 3000)
+		var req struct{ Id, Kind, Status string }
+		_ = json.Unmarshal(r.Data, &req)
+		if req.Kind != "withdraw" || req.Status != "pending" || a.usd(hank, hankWallet) != "20" {
+			t.Fatalf("request = %s", r.Data)
+		}
+		a.expect(a.do(http.MethodPost, "/admin/v1/withdraw-requests/"+req.Id+"/approve", hank, nil), http.StatusForbidden, code(t7Error.Forbidden))
+		// a withdraw request isn't a deposit request
+		a.expect(a.do(http.MethodPost, "/admin/v1/deposit-requests/"+req.Id+"/approve", admin, nil), http.StatusNotFound, code(t7Error.RequestNotFound))
+		a.expect(a.do(http.MethodPost, "/admin/v1/withdraw-requests/"+req.Id+"/approve", admin, nil), http.StatusOK, 3000)
+		if got := a.usd(hank, hankWallet); got != "12" {
+			t.Fatalf("balance after approval = %s", got)
+		}
+
+		r = a.do(http.MethodPost, "/api/v1/wallets/"+hankWallet+"/withdraw-requests", hank, map[string]interface{}{"currency": "usd", "amount": 2})
+		_ = json.Unmarshal(r.Data, &req)
+		a.expect(a.do(http.MethodPost, "/api/v1/me/withdraw-requests/"+req.Id+"/cancel", hank, nil), http.StatusOK, 3000)
+		r = a.do(http.MethodGet, "/api/v1/me/withdraw-requests", hank, nil)
+		a.expect(r, http.StatusOK, 3000)
+		var mine []struct{ Status, HistoryId string }
+		_ = json.Unmarshal(r.Data, &mine)
+		if len(mine) != 2 || mine[0].Status != "cancelled" || mine[1].Status != "approved" || mine[1].HistoryId == "" {
+			t.Fatalf("hank's withdraw requests = %s", r.Data)
+		}
+		r = a.do(http.MethodGet, "/admin/v1/withdraw-requests?userId=", admin, nil)
+		a.expect(r, http.StatusOK, 3000)
+	})
+
+	t.Run("dashboard is admin only", func(t *testing.T) {
+		a.createUser(admin, "gina", true)
+		gina := a.login("gina", "pass-gina")
+		a.expect(a.do(http.MethodGet, "/admin/v1/dashboard/summary", gina, nil), http.StatusForbidden, code(t7Error.Forbidden))
+		a.expect(a.do(http.MethodPost, "/api/v1/wallets/"+a.walletId(gina)+"/deposit-requests", gina, map[string]interface{}{"currency": "usd", "amount": 3}), http.StatusOK, 3000)
+
+		r := a.do(http.MethodGet, "/admin/v1/dashboard/summary", admin, nil)
+		a.expect(r, http.StatusOK, 3000)
+		var s struct {
+			Users           struct{ Total, Activated int64 }
+			PendingDeposits []struct{ Currency, Amount string }
+			Today           struct {
+				Date     string
+				Deposits []struct{ Currency, Amount string }
+			}
+		}
+		_ = json.Unmarshal(r.Data, &s)
+		if s.Users.Total < 1 || s.Users.Activated < 1 || len(s.PendingDeposits) != 1 || s.PendingDeposits[0].Amount != "3" ||
+			s.Today.Date != time.Now().UTC().Format("2006-01-02") || len(s.Today.Deposits) != 1 {
+			t.Fatalf("summary = %s", r.Data)
+		}
+
+		r = a.do(http.MethodGet, "/admin/v1/dashboard/activity?days=3", admin, nil)
+		a.expect(r, http.StatusOK, 3000)
+		var days []struct{ Date string }
+		_ = json.Unmarshal(r.Data, &days)
+		if len(days) != 3 || days[2].Date != s.Today.Date {
+			t.Fatalf("activity = %s", r.Data)
+		}
+		a.expect(a.do(http.MethodGet, "/admin/v1/dashboard/activity?days=91", admin, nil), http.StatusBadRequest, code(t7Error.InvalidBody))
 	})
 
 	t.Run("admin actions are in the audit log", func(t *testing.T) {
@@ -659,7 +744,7 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		var last resp
 		for i := 0; i < 61; i++ {
 			// the limit is checked before the handler, so failing withdrawals count too
-			last = a.do(http.MethodPost, "/api/v1/wallets/"+wallet+"/withdraw", alice, map[string]interface{}{"currency": "usd", "amount": 1})
+			last = a.do(http.MethodPost, "/api/v1/wallets/"+wallet+"/withdraw-requests", alice, map[string]interface{}{"currency": "usd", "amount": 1})
 		}
 		a.expect(last, http.StatusTooManyRequests, code(t7Error.TooManyRequests))
 	})

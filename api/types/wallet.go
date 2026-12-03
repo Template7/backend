@@ -14,12 +14,6 @@ type HttpGetWalletResp struct {
 // Amounts are decimals with at most the currency's minor units (usd, ntd, cny: 2;
 // jpy: 0). They may be sent as a JSON number (100, 12.5) or string ("12.50").
 
-type HttpWalletWithdrawReq struct {
-	Currency string      `json:"currency" binding:"required,currency" example:"usd"`
-	Amount   json.Number `json:"amount" binding:"required" swaggertype:"string" example:"12.50"`
-	Note     string      `json:"note" binding:"max=255"`
-}
-
 type HttpWalletDepositReq struct {
 	Currency string      `json:"currency" binding:"required,currency" example:"usd"`
 	Amount   json.Number `json:"amount" binding:"required" swaggertype:"string" example:"12.50"`

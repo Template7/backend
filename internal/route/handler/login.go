@@ -19,7 +19,7 @@ func NewAuthController(service auth.Auth) *AuthController {
 
 // NativeLogin
 // @Summary Native login
-// @Tags V1,Login
+// @Tags Auth
 // @version 1.0
 // @Param request body types.HttpLoginReq true "Request"
 // @produce json
@@ -47,7 +47,7 @@ func (a *AuthController) NativeLogin(c *gin.Context) {
 // @Summary Refresh tokens
 // @Description Exchanges a refresh token for a new access and refresh token. Each refresh token works once;
 // @Description replaying an old one ends the session.
-// @Tags V1,Login
+// @Tags Auth
 // @version 1.0
 // @Param request body types.HttpRefreshReq true "Request"
 // @produce json
@@ -88,7 +88,7 @@ func writeTokens(c *gin.Context, t auth.Tokens) {
 // @Summary Log out
 // @Description Ends the session of the token used for this request: its refresh token stops working at once,
 // @Description and its access tokens are refused by money and admin routes at once and elsewhere when they expire.
-// @Tags V1,Login
+// @Tags Auth
 // @version 1.0
 // @produce json
 // @Success 200 {object} types.HttpRespBase "Response"

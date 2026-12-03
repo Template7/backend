@@ -37,6 +37,7 @@ type App struct {
 	walletController     *handler.WalletController
 	healthController     *handler.HealthController
 	auditController      *handler.AuditController
+	dashboardController  *handler.DashboardController
 	middlewareController *middleware.Controller
 	authService          auth.Auth
 	db                   db.Client
@@ -86,43 +87,49 @@ func (a *App) SetupRoutes() *gin.Engine {
 	apiV1.POST("/logout", a.authController.Logout)
 	apiV1.POST("/logout/all", m.ActiveSession, a.authController.LogoutAll)
 
-	// user
-	user := apiV1.Group("/user")
-	user.GET("/info", m.CheckAccountStatusInitialized, a.userController.GetUserInfo)
-	user.GET("/wallets", m.CheckAccountStatusInitialized, a.walletController.GetUserWallets)
-	user.PUT("/info", m.CheckAccountStatusActivated, m.ActiveSession, accountLimit, a.userController.UpdateUser)
-	user.PUT("/password", m.CheckAccountStatusInitialized, m.ActiveSession, accountLimit, a.userController.ChangePassword)
+	// me: the caller's own account and the things listed for it
+	me := apiV1.Group("/me")
+	me.GET("", m.CheckAccountStatusInitialized, a.userController.GetUserInfo)
+	me.PUT("", m.CheckAccountStatusActivated, m.ActiveSession, accountLimit, a.userController.UpdateUser)
+	me.PUT("/password", m.CheckAccountStatusInitialized, m.ActiveSession, accountLimit, a.userController.ChangePassword)
+	me.GET("/wallets", m.CheckAccountStatusInitialized, a.walletController.GetUserWallets)
+	me.GET("/deposit-requests", m.CheckAccountStatusActivated, a.walletController.ListMyDepositRequests)
+	me.POST("/deposit-requests/:requestId/cancel", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.CancelDepositRequest)
+	me.GET("/withdraw-requests", m.CheckAccountStatusActivated, a.walletController.ListMyWithdrawRequests)
+	me.POST("/withdraw-requests/:requestId/cancel", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.CancelWithdrawRequest)
 
 	// wallet (ownership is checked by the wallet service)
 	wallet := apiV1.Group("/wallets/:walletId")
 	wallet.GET("", m.CheckAccountStatusInitialized, a.walletController.GetWallet)
-	wallet.POST("/withdraw", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.Withdraw)
+	// money in and out only by request: the admin approves or rejects it
 	wallet.POST("/deposit-requests", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.RequestDeposit)
+	wallet.POST("/withdraw-requests", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.RequestWithdraw)
 	wallet.GET("/history", m.CheckAccountStatusActivated, a.walletController.GetWalletBalanceHistory)
 	wallet.GET("/currencies/:currency/history", m.CheckAccountStatusActivated, a.walletController.GetWalletBalanceHistoryByCurrency)
 
-	// deposit requests: users ask, the admin approves or rejects
-	apiV1.GET("/deposit-requests", m.CheckAccountStatusActivated, a.walletController.ListMyDepositRequests)
-	apiV1.POST("/deposit-requests/:requestId/cancel", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.CancelDepositRequest)
-
 	// transfer
-	transfer := apiV1.Group("/transfer", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit)
-	transfer.POST("", a.walletController.Transfer)
+	apiV1.POST("/transfer", m.CheckAccountStatusActivated, m.ActiveSession, moneyLimit, a.walletController.Transfer)
 
 	// admin
 	adminV1 := a.route.Group("/admin/v1", m.AuthToken, m.ActiveSession, m.Permission)
-	adminV1.GET("/users", a.userController.ListUsers)
-	adminV1.POST("/user", a.userController.CreateUser)
-	adminV1.DELETE("/users/:userId", a.userController.DeleteUser)
-	adminV1.PUT("/users/:userId/status", a.userController.SetUserStatus)
-	adminV1.POST("/users/:userId/activate", a.userController.ActivateUser)
-	adminV1.POST("/users/:userId/activation-code", a.userController.ReissueActivationCode)
+	users := adminV1.Group("/users")
+	users.GET("", a.userController.ListUsers)
+	users.POST("", a.userController.CreateUser)
+	users.DELETE("/:userId", a.userController.DeleteUser)
+	users.PUT("/:userId/status", a.userController.SetUserStatus)
+	users.POST("/:userId/activate", a.userController.ActivateUser)
+	users.POST("/:userId/activation-code", a.userController.ReissueActivationCode)
 	// money enters the system only through the admin: directly, or by approving a request
 	adminV1.POST("/wallets/:walletId/deposit", moneyLimit, a.walletController.Deposit)
 	adminV1.GET("/deposit-requests", a.walletController.ListDepositRequests)
 	adminV1.POST("/deposit-requests/:requestId/approve", moneyLimit, a.walletController.ApproveDepositRequest)
 	adminV1.POST("/deposit-requests/:requestId/reject", a.walletController.RejectDepositRequest)
+	adminV1.GET("/withdraw-requests", a.walletController.ListWithdrawRequests)
+	adminV1.POST("/withdraw-requests/:requestId/approve", moneyLimit, a.walletController.ApproveWithdrawRequest)
+	adminV1.POST("/withdraw-requests/:requestId/reject", a.walletController.RejectWithdrawRequest)
 	adminV1.GET("/audit-log", a.auditController.ListAuditLog)
+	adminV1.GET("/dashboard/summary", a.dashboardController.DashboardSummary)
+	adminV1.GET("/dashboard/activity", a.dashboardController.DashboardActivity)
 
 	if a.config.Env == "dev" {
 		a.route.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
@@ -186,6 +193,7 @@ func NewApp(
 	walletController *handler.WalletController,
 	healthController *handler.HealthController,
 	auditController *handler.AuditController,
+	dashboardController *handler.DashboardController,
 	middlewareController *middleware.Controller,
 	authService auth.Auth,
 	db db.Client,
@@ -201,6 +209,7 @@ func NewApp(
 		walletController:     walletController,
 		healthController:     healthController,
 		auditController:      auditController,
+		dashboardController:  dashboardController,
 		middlewareController: middlewareController,
 		authService:          authService,
 		db:                   db,
