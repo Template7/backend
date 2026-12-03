@@ -19,7 +19,7 @@ type HttpAuditLogResp struct {
 type HttpAuditEntry struct {
 	Id      int64  `json:"id" example:"1235"`
 	ActorId string `json:"actorId" example:"0190a000-0000-7000-8000-0000000ad818"`
-	// Action: user.create, user.delete, user.status, user.role, user.activate,
+	// Action: user.create, user.delete, user.status, user.activate,
 	// user.activationCode or wallet.deposit
 	Action string `json:"action" example:"user.status"`
 	// TargetId is a user id, or a wallet id for wallet.deposit

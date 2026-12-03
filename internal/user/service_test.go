@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Template7/backend/internal/audit"
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache/cachetest"
 	"github.com/Template7/backend/internal/db/dbtest"
@@ -43,11 +44,6 @@ func (f *fakeRoles) DeleteUserRoles(_ context.Context, userId string) error {
 	defer f.mu.Unlock()
 	delete(f.roles, userId)
 	return f.core.Exec(`DELETE FROM casbin_rule WHERE ptype = 'g' AND v0 = ?`, userId).Error
-}
-
-func (f *fakeRoles) SetUserRole(_ context.Context, userId string, role authV1.Role) error {
-	f.set(userId, role)
-	return nil
 }
 
 // set replaces userId's role.
@@ -311,7 +307,6 @@ func TestMalformedIdsAreNotFound(t *testing.T) {
 	wantCode(t, f.svc.DeleteUser(ctx, operator, "nope"), t7Error.UserNotfound)
 	wantCode(t, f.svc.ActivateUser(ctx, operator, "nope", "code"), t7Error.UserNotfound)
 	wantCode(t, f.svc.SetStatus(ctx, operator, "nope", authV1.AccountStatus_blocked), t7Error.UserNotfound)
-	wantCode(t, f.svc.SetRole(ctx, operator, "nope", authV1.Role_user), t7Error.UserNotfound)
 	_, err := f.svc.GetInfo(ctx, "nope")
 	wantCode(t, err, t7Error.UserNotfound)
 	_, _, err = f.svc.ListUsers(ctx, "nope", 10)
@@ -324,60 +319,7 @@ func TestAdminCantChangeOwnAccount(t *testing.T) {
 	f.roles.set(me, authV1.Role_admin)
 
 	wantCode(t, f.svc.SetStatus(ctx, me, me, authV1.AccountStatus_blocked), t7Error.CannotChangeOwnAccount)
-	wantCode(t, f.svc.SetRole(ctx, me, me, authV1.Role_user), t7Error.CannotChangeOwnAccount)
 	wantCode(t, f.svc.DeleteUser(ctx, me, me), t7Error.CannotChangeOwnAccount)
-}
-
-func TestLastActiveAdminIsKept(t *testing.T) {
-	f := setup(t)
-	a, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("a"))
-	b, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("b"))
-	f.roles.set(a, authV1.Role_admin)
-	f.roles.set(b, authV1.Role_admin)
-
-	// two admins: one may demote the other...
-	if err := f.svc.SetRole(ctx, a, b, authV1.Role_user); err != nil {
-		t.Fatal(err)
-	}
-	// ...but now a is the last one (the operator here stands for a script or
-	// a user being re-promoted later)
-	wantCode(t, f.svc.SetRole(ctx, operator, a, authV1.Role_user), t7Error.LastAdmin)
-	wantCode(t, f.svc.SetStatus(ctx, operator, a, authV1.AccountStatus_blocked), t7Error.LastAdmin)
-	wantCode(t, f.svc.DeleteUser(ctx, operator, a), t7Error.LastAdmin)
-	// changes that keep a admin are fine
-	if err := f.svc.SetStatus(ctx, operator, a, authV1.AccountStatus_activated); err != nil {
-		t.Fatal(err)
-	}
-
-	// a blocked admin doesn't count as another admin
-	f.roles.set(b, authV1.Role_admin)
-	if err := f.svc.SetStatus(ctx, a, b, authV1.AccountStatus_blocked); err != nil {
-		t.Fatal(err)
-	}
-	wantCode(t, f.svc.SetRole(ctx, operator, a, authV1.Role_user), t7Error.LastAdmin)
-}
-
-func TestAdminsRemovingEachOtherAtOnce_OneIsKept(t *testing.T) {
-	for i := 0; i < 5; i++ {
-		f := setup(t)
-		a, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("a"))
-		b, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("b"))
-		f.roles.set(a, authV1.Role_admin)
-		f.roles.set(b, authV1.Role_admin)
-
-		errs := make(chan error, 2)
-		go func() { errs <- f.svc.SetRole(ctx, a, b, authV1.Role_user) }()
-		go func() { errs <- f.svc.SetStatus(ctx, b, a, authV1.AccountStatus_blocked) }()
-		e1, e2 := <-errs, <-errs
-		if (e1 == nil) == (e2 == nil) {
-			t.Fatalf("want exactly one change to pass, got %v and %v", e1, e2)
-		}
-		if e1 != nil {
-			wantCode(t, e1, t7Error.LastAdmin)
-		} else {
-			wantCode(t, e2, t7Error.LastAdmin)
-		}
-	}
 }
 
 type auditRow struct {
@@ -396,8 +338,6 @@ func auditLog(t *testing.T, core *gorm.DB) []auditRow {
 
 func TestAdminActionsAreAudited(t *testing.T) {
 	f := setup(t)
-	other, _ := dbtest.SeedUser(t, f.core, "other-admin", 0) // so alice isn't the last admin
-	f.roles.set(other, authV1.Role_admin)
 	userId, _, err := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 	if err != nil {
 		t.Fatal(err)
@@ -407,9 +347,6 @@ func TestAdminActionsAreAudited(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.svc.ActivateUser(ctx, operator, userId, code); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.svc.SetRole(ctx, operator, userId, authV1.Role_admin); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.svc.SetStatus(ctx, operator, userId, authV1.AccountStatus_blocked); err != nil {
@@ -426,7 +363,6 @@ func TestAdminActionsAreAudited(t *testing.T) {
 		{operator, "user.create", userId, `{"role": "user", "username": "alice"}`},
 		{operator, "user.activationCode", userId, `{}`},
 		{operator, "user.activate", userId, `{}`},
-		{operator, "user.role", userId, `{"role": "admin"}`},
 		{operator, "user.status", userId, `{"status": "blocked"}`},
 		{operator, "user.delete", userId, `{"username": "alice"}`},
 	}
@@ -454,3 +390,45 @@ func TestCreateUser_RoleFailureLeavesNoAudit(t *testing.T) {
 		t.Fatalf("audit log = %+v, want empty", rows)
 	}
 }
+
+func TestCreateAdmin_OnlyOnce(t *testing.T) {
+	f := setup(t)
+	wantCode(t, errOf(f.svc.CreateAdmin(ctx, "me", "password1")), t7Error.InvalidBody) // short username
+	wantCode(t, errOf(f.svc.CreateAdmin(ctx, "owner", "short")), t7Error.InvalidBody)  // short password
+
+	id, err := f.svc.CreateAdmin(ctx, "owner", "password1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := f.svc.GetStatus(ctx, id); st != authV1.AccountStatus_activated {
+		t.Fatalf("status = %v, want activated", st)
+	}
+	if r, _ := f.roles.role(id); r != authV1.Role_admin {
+		t.Fatalf("role = %v, want admin", r)
+	}
+	if n := dbtest.Count(t, f.core, &models.Wallet{}); n != 1 {
+		t.Fatalf("wallets = %d, want 1", n)
+	}
+	if _, err := f.svc.CreateAdmin(ctx, "other", "password1"); !errors.Is(err, ErrAdminExists) {
+		t.Fatalf("second admin: %v", err)
+	}
+	rows := auditLog(t, f.core)
+	if len(rows) != 1 || rows[0].ActorId != audit.SystemActor || rows[0].Detail != `{"role": "admin", "username": "owner"}` {
+		t.Fatalf("audit = %+v", rows)
+	}
+}
+
+func TestCreateUser_IsAlwaysUserRole(t *testing.T) {
+	f := setup(t)
+	req := newUserReq("alice")
+	req.Role = authV1.Role_admin
+	userId, _, err := f.svc.CreateUser(ctx, operator, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := f.roles.role(userId); r != authV1.Role_user {
+		t.Fatalf("role = %v, want user", r)
+	}
+}
+
+func errOf(_ string, err error) error { return err }

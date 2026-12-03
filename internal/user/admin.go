@@ -53,7 +53,7 @@ func (s *service) SetStatus(ctx context.Context, actorId, userId string, status 
 	if _, ok := authV1.AccountStatus_name[int32(status)]; !ok {
 		return t7Error.InvalidBody.WithDetail("unknown status")
 	}
-	err := s.adminChange(ctx, actorId, userId, status == authV1.AccountStatus_blocked, func(tx db.Client) error {
+	err := s.adminChange(ctx, actorId, userId, func(tx db.Client) error {
 		if err := tx.SetUserStatus(ctx, userId, status); err != nil {
 			return err
 		}
@@ -72,63 +72,17 @@ func (s *service) SetStatus(ctx context.Context, actorId, userId string, status 
 	return nil
 }
 
-func (s *service) SetRole(ctx context.Context, actorId, userId string, role authV1.Role) error {
-	if _, err := s.getUser(ctx, userId); err != nil {
-		return err
-	}
-	return s.adminChange(ctx, actorId, userId, role != authV1.Role_admin, func(tx db.Client) error {
-		if err := tx.CreateAuditLog(ctx, audit.Entry(actorId, audit.UserRole, userId, map[string]any{"role": role.String()})); err != nil {
-			return err
-		}
-		// casbin writes on its own connection; the admin lock is still held, so
-		// the next admin change sees this role
-		return s.auth.SetUserRole(ctx, userId, role)
-	})
-}
-
-// adminChange runs fn for an admin action by actorId on userId, in one
-// transaction that holds the admin lock (so concurrent changes on any instance
-// run one after another) and only after the checks pass: admins may not act on
-// their own account, and an action that removes an admin (removesAdmin: block,
-// delete, demote) is refused if userId is the last unblocked admin.
-func (s *service) adminChange(ctx context.Context, actorId, userId string, removesAdmin bool, fn func(tx db.Client) error) error {
+// adminChange runs fn for an admin action by actorId on userId in one
+// transaction. Admins may not act on their own account (there is only one
+// admin, so it can't be blocked, deleted or locked out).
+func (s *service) adminChange(ctx context.Context, actorId, userId string, fn func(tx db.Client) error) error {
 	if actorId == userId {
 		return t7Error.CannotChangeOwnAccount
 	}
 	if !db.IsId(userId) {
 		return t7Error.UserNotfound
 	}
-	err := s.db.Transaction(ctx, func(tx db.Client) error {
-		if err := tx.LockAdminChanges(ctx); err != nil {
-			return err
-		}
-		if removesAdmin {
-			if err := checkNotLastAdmin(ctx, tx, userId); err != nil {
-				return err
-			}
-		}
-		return fn(tx)
-	})
-	return txErr(err)
-}
-
-// checkNotLastAdmin returns LastAdmin if userId is an admin and no other
-// unblocked admin exists. It reads the stored rules, not this instance's
-// in-memory copy, which may lag behind changes made on other instances.
-func checkNotLastAdmin(ctx context.Context, tx db.Client, userId string) error {
-	admin := authV1.Role_admin.String()
-	isAdmin, err := tx.UserHasRole(ctx, userId, admin)
-	if err != nil || !isAdmin {
-		return err
-	}
-	n, err := tx.CountUnblockedUsersWithRole(ctx, admin, userId)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return t7Error.LastAdmin
-	}
-	return nil
+	return txErr(s.db.Transaction(ctx, fn))
 }
 
 // Account is one user as admins see it. Role is "none" if the user has no role.

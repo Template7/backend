@@ -65,7 +65,7 @@ definitions:
     properties:
       action:
         description: |-
-          Action: user.create, user.delete, user.status, user.role, user.activate,
+          Action: user.create, user.delete, user.status, user.activate,
           user.activationCode or wallet.deposit
         example: user.status
         type: string
@@ -139,12 +139,6 @@ definitions:
         maxLength: 72
         minLength: 8
         type: string
-      role:
-        enum:
-        - admin
-        - user
-        example: user
-        type: string
       username:
         example: username
         maxLength: 64
@@ -152,7 +146,6 @@ definitions:
         type: string
     required:
     - password
-    - role
     - username
     type: object
   types.HttpCreateUserResp:
@@ -461,17 +454,6 @@ definitions:
         example: 27c0a70e-59ab-4a94-872c-5f014aaa047f
         type: string
     type: object
-  types.HttpSetUserRoleReq:
-    properties:
-      role:
-        enum:
-        - admin
-        - user
-        example: user
-        type: string
-    required:
-    - role
-    type: object
   types.HttpSetUserStatusReq:
     properties:
       status:
@@ -697,8 +679,7 @@ paths:
       - Admin
   /admin/v1/users/{userId}:
     delete:
-      description: Refused while the user's wallets hold money, for your own account
-        and for the last active admin.
+      description: Refused while the user's wallets hold money, and for your own account.
       parameters:
       - description: User ID
         in: path
@@ -721,7 +702,7 @@ paths:
           schema:
             $ref: '#/definitions/types.HttpRespError'
         "409":
-          description: wallets not empty (code 1060) or last active admin (code 1062)
+          description: wallets not empty (code 1060)
           schema:
             $ref: '#/definitions/types.HttpRespError'
       security:
@@ -792,46 +773,6 @@ paths:
       tags:
       - V1
       - User
-  /admin/v1/users/{userId}/role:
-    put:
-      description: Replaces the user's role; takes effect on the user's next request.
-      parameters:
-      - description: User ID
-        in: path
-        name: userId
-        required: true
-        type: string
-      - description: Request
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/types.HttpSetUserRoleReq'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: Response
-          schema:
-            $ref: '#/definitions/types.HttpRespBase'
-        "400":
-          description: own account (code 1061) or invalid body
-          schema:
-            $ref: '#/definitions/types.HttpRespError'
-        "404":
-          description: user not found
-          schema:
-            $ref: '#/definitions/types.HttpRespError'
-        "409":
-          description: would demote the last active admin (code 1062)
-          schema:
-            $ref: '#/definitions/types.HttpRespError'
-      security:
-      - BearerAuth: []
-      summary: Set role
-      tags:
-      - V1
-      - Admin
   /admin/v1/users/{userId}/status:
     put:
       description: Takes effect on the user's next request. Blocking also ends all
@@ -861,10 +802,6 @@ paths:
             $ref: '#/definitions/types.HttpRespError'
         "404":
           description: user not found
-          schema:
-            $ref: '#/definitions/types.HttpRespError'
-        "409":
-          description: would block the last active admin (code 1062)
           schema:
             $ref: '#/definitions/types.HttpRespError'
       security:

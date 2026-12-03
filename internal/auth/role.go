@@ -55,13 +55,6 @@ func (s *service) AddUserRole(_ context.Context, userId string, role authV1.Role
 	return nil
 }
 
-func (s *service) SetUserRole(ctx context.Context, userId string, role authV1.Role) error {
-	if err := s.DeleteUserRoles(ctx, userId); err != nil {
-		return err
-	}
-	return s.AddUserRole(ctx, userId, role)
-}
-
 func (s *service) DeleteUserRoles(_ context.Context, userId string) error {
 	if _, err := s.core.DeleteRolesForUser(userId); err != nil {
 		return t7Error.DbOperationFail.WithDetail(err.Error())

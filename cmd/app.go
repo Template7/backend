@@ -110,7 +110,6 @@ func (a *App) SetupRoutes() *gin.Engine {
 	adminV1.POST("/user", a.userController.CreateUser)
 	adminV1.DELETE("/users/:userId", a.userController.DeleteUser)
 	adminV1.PUT("/users/:userId/status", a.userController.SetUserStatus)
-	adminV1.PUT("/users/:userId/role", a.userController.SetUserRole)
 	adminV1.POST("/users/:userId/activate", a.userController.ActivateUser)
 	adminV1.POST("/users/:userId/activation-code", a.userController.ReissueActivationCode)
 	// money enters the system only through admins (or a payment integration later)

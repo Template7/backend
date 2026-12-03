@@ -18,7 +18,6 @@ const (
 	UserCreate         = "user.create"
 	UserDelete         = "user.delete"
 	UserStatus         = "user.status"
-	UserRole           = "user.role"
 	UserActivate       = "user.activate"
 	UserActivationCode = "user.activationCode" // a new code was issued
 	WalletDeposit      = "wallet.deposit"

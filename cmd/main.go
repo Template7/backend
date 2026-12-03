@@ -38,6 +38,9 @@ const (
 
 // schemes http
 func main() {
+	if len(os.Args) > 1 {
+		os.Exit(runCommand(os.Args[1:]))
+	}
 	app := InitializeApp()
 	err := run(app)
 	app.Close()

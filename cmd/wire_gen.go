@@ -47,3 +47,17 @@ func InitializeApp() *App {
 	app := NewApp(authController, userController, walletController, healthController, auditController, controller, authAuth, client, generator, gormDB, redisClient, watcher, configConfig, logger)
 	return app
 }
+
+func InitializeCli() *Cli {
+	configConfig := config.New()
+	logger := internal.ProvideLogger(configConfig)
+	gormDB := internal.ProvideSqlCore(configConfig, logger)
+	client := db.New(gormDB, logger)
+	redisClient := internal.ProvideCacheCore(configConfig, logger)
+	cacheInterface := cache.New(redisClient, logger)
+	watcher := internal.ProvidePolicyWatcher(redisClient, logger)
+	authAuth := auth.New(client, gormDB, cacheInterface, watcher, logger, configConfig)
+	service := user.New(authAuth, client, cacheInterface, logger)
+	cli := NewCli(service, gormDB, redisClient, watcher, logger)
+	return cli
+}
