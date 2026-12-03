@@ -1,6 +1,7 @@
 // Package wallet holds the money rules: ownership, amounts, balances and history.
 // Every call takes the caller's user id and only works on wallets that user owns
-// (transfers may send to the wallet of any activated account).
+// (transfers may send to the wallet of any activated account). Users can't add
+// or take out money themselves: they ask, and the admin approves.
 package wallet
 
 import (
@@ -23,10 +24,10 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// MoneyRequest is one deposit, withdrawal or transfer.
+// MoneyRequest is one deposit, transfer, or request for a deposit or withdrawal.
 type MoneyRequest struct {
-	// UserId is the caller. For withdrawals and transfers they must own WalletId;
-	// deposits are made by admins into any wallet.
+	// UserId is the caller. For requests and transfers they must own WalletId;
+	// direct deposits are made by the admin into any wallet.
 	UserId     string
 	WalletId   string // the wallet to change (transfers: the sender)
 	ToWalletId string // transfers only: the receiver; its owner must be activated
@@ -48,19 +49,21 @@ type Service interface {
 	// route is under /admin); the wallet's owner is not checked.
 	Deposit(ctx context.Context, req MoneyRequest) error
 
-	// RequestDeposit asks for money to be added to one of the caller's wallets;
-	// nothing moves until the admin approves it.
-	RequestDeposit(ctx context.Context, req MoneyRequest) (DepositRequest, error)
-	// CancelDepositRequest withdraws one of the caller's pending requests.
-	CancelDepositRequest(ctx context.Context, userId string, id string) (DepositRequest, error)
-	// ApproveDepositRequest deposits the requested money (admin).
-	ApproveDepositRequest(ctx context.Context, adminId string, id string) (DepositRequest, error)
-	// RejectDepositRequest refuses a pending request with a reason (admin).
-	RejectDepositRequest(ctx context.Context, adminId string, id string, reason string) (DepositRequest, error)
-	// ListDepositRequests returns one page of requests, newest first. Users
-	// pass their own id in the query; the admin may leave it empty.
-	ListDepositRequests(ctx context.Context, q DepositRequestQuery) (DepositRequestPage, error)
-	Withdraw(ctx context.Context, req MoneyRequest) error
+	// Request asks for a deposit into, or a withdrawal from, one of the
+	// caller's wallets (kind: models.RequestDeposit or RequestWithdraw); nothing
+	// moves until the admin approves it. A withdrawal over the current balance
+	// is refused at once.
+	Request(ctx context.Context, kind string, req MoneyRequest) (WalletRequest, error)
+	// CancelRequest withdraws one of the caller's pending requests.
+	CancelRequest(ctx context.Context, kind, userId, id string) (WalletRequest, error)
+	// ApproveRequest moves the requested money (admin). The balance (or its
+	// limit) is checked now; if it refuses, the request stays pending.
+	ApproveRequest(ctx context.Context, kind, adminId, id string) (WalletRequest, error)
+	// RejectRequest refuses a pending request with a reason (admin).
+	RejectRequest(ctx context.Context, kind, adminId, id, reason string) (WalletRequest, error)
+	// ListRequests returns one page of requests of one kind, newest first.
+	// Users pass their own id in the query; the admin may leave it empty.
+	ListRequests(ctx context.Context, q RequestQuery) (RequestPage, error)
 	// Transfer moves money from one of the caller's wallets to any other wallet.
 	Transfer(ctx context.Context, req MoneyRequest) error
 
@@ -166,36 +169,40 @@ func (s *service) deposit(ctx context.Context, tx db.Client, actorId, walletId s
 	return historyId, err
 }
 
-func (s *service) Withdraw(ctx context.Context, req MoneyRequest) error {
-	m, err := newMoney(req.Currency, req.Amount)
+// withdraw takes m from the wallet inside tx, with its history row and an
+// audit entry by actorId (extra goes into the entry's detail). It returns the
+// history id.
+func (s *service) withdraw(ctx context.Context, tx db.Client, actorId, walletId string, m models.Money, note string, extra map[string]any) (int64, error) {
+	before, err := lockOne(ctx, tx, walletId, m.Currency)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if err := s.checkOwner(ctx, req.UserId, req.WalletId); err != nil {
-		return err
+	if before.LessThan(m.Amount) {
+		return 0, t7Error.InsufficientBalance
 	}
-
-	return s.inTx(ctx, req, "withdraw", m, func(tx db.Client) error {
-		before, err := lockOne(ctx, tx, req.WalletId, m.Currency)
-		if err != nil {
-			return err
-		}
-		if before.LessThan(m.Amount) {
-			return t7Error.InsufficientBalance
-		}
-		if err := tx.AddBalance(ctx, req.WalletId, m.Currency, m.Amount.Neg()); err != nil {
-			return err
-		}
-		return tx.CreateWithdrawHistory(ctx, models.WithdrawHistory{
-			Id:            s.ids.Next(),
-			WalletId:      req.WalletId,
-			Currency:      m.Currency,
-			Amount:        m.Amount,
-			BalanceBefore: before,
-			BalanceAfter:  before.Sub(m.Amount),
-			Note:          req.Note,
-		})
+	if err := tx.AddBalance(ctx, walletId, m.Currency, m.Amount.Neg()); err != nil {
+		return 0, err
+	}
+	historyId := s.ids.Next()
+	detail := map[string]any{
+		"currency": m.Currency, "amount": m.Amount.String(), "historyId": strconv.FormatInt(historyId, 10),
+	}
+	for k, v := range extra {
+		detail[k] = v
+	}
+	if err := tx.CreateAuditLog(ctx, audit.Entry(actorId, audit.WalletWithdraw, walletId, detail)); err != nil {
+		return 0, err
+	}
+	err = tx.CreateWithdrawHistory(ctx, models.WithdrawHistory{
+		Id:            historyId,
+		WalletId:      walletId,
+		Currency:      m.Currency,
+		Amount:        m.Amount,
+		BalanceBefore: before,
+		BalanceAfter:  before.Sub(m.Amount),
+		Note:          note,
 	})
+	return historyId, err
 }
 
 func (s *service) Transfer(ctx context.Context, req MoneyRequest) error {

@@ -139,29 +139,59 @@ type AuditLog struct {
 
 func (AuditLog) TableName() string { return "audit_log" }
 
-// Deposit request statuses. Only a pending request can change, and only once.
+// Wallet request kinds: money the user wants added or taken out.
 const (
-	DepositPending   = "pending"
-	DepositApproved  = "approved"
-	DepositRejected  = "rejected"
-	DepositCancelled = "cancelled" // by the user, or when the user is deleted
+	RequestDeposit  = "deposit"
+	RequestWithdraw = "withdraw"
 )
 
-// DepositRequest is a user's request for money, waiting for the admin.
-type DepositRequest struct {
-	Id               int64 // snowflake id
-	UserId           string
-	WalletId         string
-	Currency         string
-	Amount           decimal.Decimal
-	Note             string
-	Status           string
-	ReviewedBy       *string
-	ReviewNote       string
-	ReviewedAt       *time.Time
-	DepositHistoryId *int64
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+// Wallet request statuses. Only a pending request can change, and only once.
+const (
+	RequestPending   = "pending"
+	RequestApproved  = "approved"
+	RequestRejected  = "rejected"
+	RequestCancelled = "cancelled" // by the user, or when the user is deleted
+)
+
+// WalletRequest is a user's deposit or withdrawal, waiting for the admin.
+type WalletRequest struct {
+	Id         int64 // snowflake id
+	Kind       string
+	UserId     string
+	WalletId   string
+	Currency   string
+	Amount     decimal.Decimal
+	Note       string
+	Status     string
+	ReviewedBy *string
+	ReviewNote string
+	ReviewedAt *time.Time
+	HistoryId  *int64 // the deposit or withdraw history row, once approved
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
-func (DepositRequest) TableName() string { return "deposit_request" }
+func (WalletRequest) TableName() string { return "wallet_request" }
+
+// CurrencyTotal is a count and sum of amounts in one currency (query result).
+type CurrencyTotal struct {
+	Currency string
+	Count    int64
+	Amount   decimal.Decimal
+}
+
+// DailyFlow is the money moved in one currency on one UTC day by one kind of
+// operation: deposit, withdraw or transfer (query result).
+type DailyFlow struct {
+	Day      string // YYYY-MM-DD
+	Kind     string
+	Currency string
+	Count    int64
+	Amount   decimal.Decimal
+}
+
+// DailyCount is a number of rows created on one UTC day (query result).
+type DailyCount struct {
+	Day   string // YYYY-MM-DD
+	Count int64
+}

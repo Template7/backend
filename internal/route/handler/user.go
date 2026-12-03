@@ -31,12 +31,12 @@ func currentUserId(c *gin.Context) (string, bool) {
 
 // GetUserInfo
 // @Summary Get user Info
-// @Tags V1,User
+// @Tags User
 // @version 1.0
 // @Success 200 {object} types.HttpUserInfoResp "Response"
 // @failure 400 {object} types.HttpRespError
 // @Security BearerAuth
-// @Router /api/v1/user/info [get]
+// @Router /api/v1/me [get]
 func (u *UserController) GetUserInfo(c *gin.Context) {
 	userId, ok := currentUserId(c)
 	if !ok {
@@ -65,7 +65,7 @@ func (u *UserController) GetUserInfo(c *gin.Context) {
 // @Summary Create user
 // @Description Creates the user with a default wallet and returns a one-time activation code (valid 24h).
 // @Description The code is empty if it couldn't be stored; issue one with POST /admin/v1/users/{userId}/activation-code.
-// @Tags V1,User
+// @Tags Admin
 // @version 1.0
 // @Param request body types.HttpCreateUserReq true "Request"
 // @produce json
@@ -73,7 +73,7 @@ func (u *UserController) GetUserInfo(c *gin.Context) {
 // @failure 400 {object} types.HttpRespError
 // @failure 409 {object} types.HttpRespError "username taken"
 // @Security BearerAuth
-// @Router /admin/v1/user [post]
+// @Router /admin/v1/users [post]
 func (u *UserController) CreateUser(c *gin.Context) {
 	var req types.HttpCreateUserReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -103,7 +103,7 @@ func (u *UserController) CreateUser(c *gin.Context) {
 // ReissueActivationCode
 // @Summary Issue a new activation code
 // @Description Replaces the activation code of an account that is not activated yet (valid 24h).
-// @Tags V1,User
+// @Tags Admin
 // @version 1.0
 // @Param userId path string true "User ID"
 // @produce json
@@ -130,7 +130,7 @@ func (u *UserController) ReissueActivationCode(c *gin.Context) {
 
 // ActivateUser
 // @Summary Activate user
-// @Tags V1,User
+// @Tags Admin
 // @version 1.0
 // @Param request body types.HttpActivateUserReq true "Request"
 // @Param userId path string true "User ID"
@@ -163,14 +163,14 @@ func (u *UserController) ActivateUser(c *gin.Context) {
 
 // UpdateUser
 // @Summary Update user info
-// @Tags V1,User
+// @Tags User
 // @version 1.0
 // @Param request body types.HttpUpdateUserInfoReq true "Request"
 // @produce json
 // @Success 200 {object} types.HttpRespBase "Response"
 // @failure 400 {object} types.HttpRespError
 // @Security BearerAuth
-// @Router /api/v1/user/info [put]
+// @Router /api/v1/me [put]
 func (u *UserController) UpdateUser(c *gin.Context) {
 	var req types.HttpUpdateUserInfoReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -191,7 +191,7 @@ func (u *UserController) UpdateUser(c *gin.Context) {
 
 // DeleteUser
 // @Summary Delete user
-// @Tags V1,User
+// @Tags Admin
 // @version 1.0
 // @produce json
 // @Description Refused while the user's wallets hold money, and for your own account.

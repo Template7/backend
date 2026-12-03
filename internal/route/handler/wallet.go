@@ -46,7 +46,7 @@ func moneyRequest(c *gin.Context, walletId, toWalletId, cur string, amount strin
 
 // GetWallet
 // @Summary Get wallet
-// @Tags V1,Wallet
+// @Tags User
 // @version 1.0
 // @Success 200 {object} types.HttpGetWalletResp "Response"
 // @failure 404 {object} types.HttpRespError "wallet not found"
@@ -76,7 +76,7 @@ func (w *WalletController) GetWallet(c *gin.Context) {
 // Deposit
 // @Summary Deposit into a wallet (admin)
 // @Description Adds money to any wallet. Admin only: users can't create money.
-// @Tags V1,Admin
+// @Tags Admin
 // @version 1.0
 // @Param request body types.HttpWalletDepositReq true "Request"
 // @Param Idempotency-Key header string false "Carry out a repeated request only once (max 64 chars)"
@@ -106,40 +106,9 @@ func (w *WalletController) Deposit(c *gin.Context) {
 	response.JSON(c, response.Ok(c))
 }
 
-// Withdraw
-// @Summary Wallet withdraw
-// @Tags V1,Wallet
-// @version 1.0
-// @Param request body types.HttpWalletWithdrawReq true "Request"
-// @Param Idempotency-Key header string false "Carry out a repeated request only once (max 64 chars)"
-// @produce json
-// @Success 200 {object} types.HttpRespBase "Response"
-// @failure 400 {object} types.HttpRespError "invalid body or insufficient balance"
-// @failure 422 {object} types.HttpRespError "Idempotency-Key reused for a different request"
-// @Security BearerAuth
-// @Param walletId path string true "Wallet ID"
-// @Router /api/v1/wallets/{walletId}/withdraw [post]
-func (w *WalletController) Withdraw(c *gin.Context) {
-	var req types.HttpWalletWithdrawReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BindError(c, err)
-		return
-	}
-	mr, ok := moneyRequest(c, c.Param("walletId"), "", req.Currency, req.Amount.String(), req.Note)
-	if !ok {
-		return
-	}
-
-	if err := w.service.Withdraw(c.Request.Context(), mr); err != nil {
-		response.Error(c, err)
-		return
-	}
-	response.JSON(c, response.Ok(c))
-}
-
 // Transfer
 // @Summary Wallet transfer
-// @Tags V1,Wallet
+// @Tags User
 // @version 1.0
 // @Param request body types.HttpTransferMoneyReq true "Request"
 // @Param Idempotency-Key header string false "Carry out a repeated request only once (max 64 chars)"
@@ -193,7 +162,7 @@ func (w *WalletController) historyPage(c *gin.Context, cur *walletV1.Currency) (
 // GetWalletBalanceHistory
 // @Summary Get wallet balance record
 // @Description One page of the history, oldest first. Pass nextCursor as ?cursor= for the next page.
-// @Tags V1,Wallet
+// @Tags User
 // @version 1.0
 // @produce json
 // @Success 200 {object} types.HttpGetWalletBalanceHistoryResp "Response"
@@ -232,7 +201,7 @@ func (w *WalletController) GetWalletBalanceHistory(c *gin.Context) {
 // GetWalletBalanceHistoryByCurrency
 // @Summary Get wallet balance record
 // @Description One page of the history in one currency, oldest first. Pass nextCursor as ?cursor= for the next page.
-// @Tags V1,Wallet
+// @Tags User
 // @version 1.0
 // @produce json
 // @Success 200 {object} types.HttpGetWalletBalanceHistoryByCurrencyResp "Response"
@@ -275,13 +244,13 @@ func (w *WalletController) GetWalletBalanceHistoryByCurrency(c *gin.Context) {
 
 // GetUserWallets
 // @Summary Get user wallets
-// @Tags V1,User,Wallet
+// @Tags User
 // @version 1.0
 // @produce json
 // @Success 200 {object} types.HttpGetUserWalletsResp "Response"
 // @failure 400 {object} types.HttpRespError
 // @Security BearerAuth
-// @Router /api/v1/user/wallets [get]
+// @Router /api/v1/me/wallets [get]
 func (w *WalletController) GetUserWallets(c *gin.Context) {
 	userId, ok := currentUserId(c)
 	if !ok {

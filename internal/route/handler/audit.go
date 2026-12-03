@@ -18,7 +18,7 @@ func NewAuditController(service audit.Service) *AuditController {
 // ListAuditLog
 // @Summary List the audit log
 // @Description Admin actions and deposits, newest first.
-// @Tags V1,Admin
+// @Tags Admin
 // @version 1.0
 // @Param actorId query string false "only entries by this admin"
 // @Param targetId query string false "only entries about this user (or wallet, for deposits)"

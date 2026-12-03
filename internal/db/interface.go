@@ -53,7 +53,8 @@ type Client interface {
 	HistoryRepo
 	IdempotencyRepo
 	AuditRepo
-	DepositRequestRepo
+	WalletRequestRepo
+	DashboardRepo
 
 	// Transaction runs fn in one DB transaction. The Client passed to fn uses that
 	// transaction; returning an error from fn rolls everything back.
@@ -75,7 +76,7 @@ type UserRepo interface {
 	// HasUserWithRole reports whether the stored RBAC rules give anyone role.
 	HasUserWithRole(ctx context.Context, role string) (bool, error)
 	// DeleteUser removes the user with its wallets and balances, and cancels the
-	// user's pending deposit requests; history is kept. It returns
+	// user's pending wallet requests; history is kept. It returns
 	// ErrWalletNotEmpty, deleting nothing, if any balance isn't zero.
 	DeleteUser(ctx context.Context, userId string) error
 }
@@ -125,22 +126,38 @@ type AuditRepo interface {
 	ListAuditLog(ctx context.Context, f AuditFilter) ([]models.AuditLog, error)
 }
 
-// DepositRequestFilter selects one page of deposit requests, newest first.
-type DepositRequestFilter struct {
+// WalletRequestFilter selects one page of one kind of request, newest first.
+type WalletRequestFilter struct {
+	Kind     string // deposit or withdraw
 	UserId   string // empty: any
 	Status   string // empty: any
 	BeforeId int64  // requests older than this id (0: from the newest)
 	Limit    int    // must be > 0
 }
 
-type DepositRequestRepo interface {
-	CreateDepositRequest(ctx context.Context, data models.DepositRequest) error
-	// LockDepositRequest reads the request and locks it until the transaction
+type WalletRequestRepo interface {
+	CreateWalletRequest(ctx context.Context, data models.WalletRequest) error
+	// LockWalletRequest reads the request and locks it until the transaction
 	// ends. Use inside Transaction.
-	LockDepositRequest(ctx context.Context, id int64) (models.DepositRequest, error)
-	// FinishDepositRequest stores the review of a pending request (status,
+	LockWalletRequest(ctx context.Context, id int64) (models.WalletRequest, error)
+	// FinishWalletRequest stores the review of a pending request (status,
 	// reviewer, note, time, history id); ErrNotFound if it isn't pending.
-	FinishDepositRequest(ctx context.Context, data models.DepositRequest) error
-	ListDepositRequests(ctx context.Context, f DepositRequestFilter) ([]models.DepositRequest, error)
-	CountPendingDepositRequests(ctx context.Context, userId string) (int64, error)
+	FinishWalletRequest(ctx context.Context, data models.WalletRequest) error
+	ListWalletRequests(ctx context.Context, f WalletRequestFilter) ([]models.WalletRequest, error)
+	CountPendingWalletRequests(ctx context.Context, userId, kind string) (int64, error)
+}
+
+// DashboardRepo reads the totals the admin dashboard shows. Accounts with the
+// admin role are not counted as users.
+type DashboardRepo interface {
+	CountUsersByStatus(ctx context.Context) (map[authV1.AccountStatus]int64, error)
+	// SumBalances totals every balance per currency; Count is the number of
+	// non-zero balances.
+	SumBalances(ctx context.Context) ([]models.CurrencyTotal, error)
+	// SumPendingWalletRequests totals the pending requests of one kind per currency.
+	SumPendingWalletRequests(ctx context.Context, kind string) ([]models.CurrencyTotal, error)
+	// DailyFlows sums the history created in [from, to) per UTC day, kind and currency.
+	DailyFlows(ctx context.Context, from, to time.Time) ([]models.DailyFlow, error)
+	// DailyNewUsers counts the users created in [from, to) per UTC day.
+	DailyNewUsers(ctx context.Context, from, to time.Time) ([]models.DailyCount, error)
 }

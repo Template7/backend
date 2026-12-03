@@ -50,7 +50,6 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
                     "Admin"
                 ],
                 "summary": "List the audit log",
@@ -96,6 +95,70 @@ const docTemplate = `{
                 }
             }
         },
+        "/admin/v1/dashboard/activity": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "New users and money moved per UTC day, oldest first, today (so far) last. Days without activity are included.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin"
+                ],
+                "summary": "Dashboard activity",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "number of days, 1-90 (default 7)",
+                        "name": "days",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpDashboardActivityResp"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid query",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/dashboard/summary": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Users by status, money held and pending deposit and withdraw requests per currency, and today's activity (UTC). Admin accounts aren't counted as users.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin"
+                ],
+                "summary": "Dashboard summary",
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpDashboardSummaryResp"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/v1/deposit-requests": {
             "get": {
                 "security": [
@@ -108,7 +171,6 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
                     "Admin"
                 ],
                 "summary": "List deposit requests (admin)",
@@ -142,7 +204,7 @@ const docTemplate = `{
                     "200": {
                         "description": "newest first",
                         "schema": {
-                            "$ref": "#/definitions/types.HttpDepositRequestListResp"
+                            "$ref": "#/definitions/types.HttpWalletRequestListResp"
                         }
                     }
                 }
@@ -160,14 +222,13 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
                     "Admin"
                 ],
                 "summary": "Approve a deposit request (admin)",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Deposit request ID",
+                        "description": "Request ID",
                         "name": "requestId",
                         "in": "path",
                         "required": true
@@ -177,11 +238,11 @@ const docTemplate = `{
                     "200": {
                         "description": "status approved",
                         "schema": {
-                            "$ref": "#/definitions/types.HttpDepositRequestResp"
+                            "$ref": "#/definitions/types.HttpWalletRequestResp"
                         }
                     },
                     "400": {
-                        "description": "the balance would pass its maximum (code 1063)",
+                        "description": "the balance would pass its maximum (code 1063); the request stays pending",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -212,14 +273,13 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
                     "Admin"
                 ],
                 "summary": "Reject a deposit request (admin)",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Deposit request ID",
+                        "description": "Request ID",
                         "name": "requestId",
                         "in": "path",
                         "required": true
@@ -229,7 +289,7 @@ const docTemplate = `{
                         "name": "request",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/types.HttpRejectDepositRequestReq"
+                            "$ref": "#/definitions/types.HttpRejectRequestReq"
                         }
                     }
                 ],
@@ -237,7 +297,7 @@ const docTemplate = `{
                     "200": {
                         "description": "status rejected",
                         "schema": {
-                            "$ref": "#/definitions/types.HttpDepositRequestResp"
+                            "$ref": "#/definitions/types.HttpWalletRequestResp"
                         }
                     },
                     "404": {
@@ -255,7 +315,43 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/v1/user": {
+        "/admin/v1/users": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin"
+                ],
+                "summary": "List users",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "nextCursor of the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size, 1-200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpListUsersResp"
+                        }
+                    }
+                }
+            },
             "post": {
                 "security": [
                     {
@@ -267,8 +363,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "User"
+                    "Admin"
                 ],
                 "summary": "Create user",
                 "parameters": [
@@ -304,45 +399,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/v1/users": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "V1",
-                    "Admin"
-                ],
-                "summary": "List users",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "nextCursor of the previous page",
-                        "name": "cursor",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "page size, 1-200 (default 50)",
-                        "name": "limit",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Response",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpListUsersResp"
-                        }
-                    }
-                }
-            }
-        },
         "/admin/v1/users/{userId}": {
             "delete": {
                 "security": [
@@ -355,8 +411,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "User"
+                    "Admin"
                 ],
                 "summary": "Delete user",
                 "parameters": [
@@ -407,8 +462,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "User"
+                    "Admin"
                 ],
                 "summary": "Activate user",
                 "parameters": [
@@ -457,8 +511,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "User"
+                    "Admin"
                 ],
                 "summary": "Issue a new activation code",
                 "parameters": [
@@ -504,7 +557,6 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
                     "Admin"
                 ],
                 "summary": "Set account status",
@@ -560,7 +612,6 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
                     "Admin"
                 ],
                 "summary": "Deposit into a wallet (admin)",
@@ -616,26 +667,32 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/deposit-requests": {
+        "/admin/v1/withdraw-requests": {
             "get": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
+                "description": "Use ?status=pending for the requests waiting for review.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "Wallet"
+                    "Admin"
                 ],
-                "summary": "List your deposit requests",
+                "summary": "List withdraw requests (admin)",
                 "parameters": [
                     {
                         "type": "string",
                         "description": "pending, approved, rejected or cancelled",
                         "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "only this user's requests",
+                        "name": "userId",
                         "in": "query"
                     },
                     {
@@ -655,32 +712,31 @@ const docTemplate = `{
                     "200": {
                         "description": "newest first",
                         "schema": {
-                            "$ref": "#/definitions/types.HttpDepositRequestListResp"
+                            "$ref": "#/definitions/types.HttpWalletRequestListResp"
                         }
                     }
                 }
             }
         },
-        "/api/v1/deposit-requests/{requestId}/cancel": {
+        "/admin/v1/withdraw-requests/{requestId}/approve": {
             "post": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "Only while it is pending.",
+                "description": "Takes the money out of the wallet now, with a history entry and an audit entry.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "Wallet"
+                    "Admin"
                 ],
-                "summary": "Cancel a deposit request",
+                "summary": "Approve a withdraw request (admin)",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Deposit request ID",
+                        "description": "Request ID",
                         "name": "requestId",
                         "in": "path",
                         "required": true
@@ -688,13 +744,72 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "status cancelled",
+                        "description": "status approved",
                         "schema": {
-                            "$ref": "#/definitions/types.HttpDepositRequestResp"
+                            "$ref": "#/definitions/types.HttpWalletRequestResp"
+                        }
+                    },
+                    "400": {
+                        "description": "insufficient balance (the user spent it meanwhile); the request stays pending",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
                         }
                     },
                     "404": {
-                        "description": "not found or not yours (code 1066)",
+                        "description": "request not found (code 1066), or its wallet no longer exists",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "already approved, rejected or cancelled (code 1067)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/withdraw-requests/{requestId}/reject": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin"
+                ],
+                "summary": "Reject a withdraw request (admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Request ID",
+                        "name": "requestId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason, shown to the user",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRejectRequestReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "status rejected",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpWalletRequestResp"
+                        }
+                    },
+                    "404": {
+                        "description": "request not found (code 1066)",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -714,8 +829,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "Login"
+                    "Auth"
                 ],
                 "summary": "Native login",
                 "parameters": [
@@ -764,8 +878,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "Login"
+                    "Auth"
                 ],
                 "summary": "Refresh tokens",
                 "parameters": [
@@ -813,8 +926,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "Login"
+                    "Auth"
                 ],
                 "summary": "Log out",
                 "responses": {
@@ -845,8 +957,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "Login"
+                    "Auth"
                 ],
                 "summary": "Log out everywhere",
                 "responses": {
@@ -854,6 +965,324 @@ const docTemplate = `{
                         "description": "Response",
                         "schema": {
                             "$ref": "#/definitions/types.HttpLogoutAllResp"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "User"
+                ],
+                "summary": "Get user Info",
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpUserInfoResp"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "User"
+                ],
+                "summary": "Update user info",
+                "parameters": [
+                    {
+                        "description": "Request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpUpdateUserInfoReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespBase"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me/deposit-requests": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "User"
+                ],
+                "summary": "List your deposit requests",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "pending, approved, rejected or cancelled",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "nextCursor of the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size, 1-200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "newest first",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpWalletRequestListResp"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me/deposit-requests/{requestId}/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Only while it is pending.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "User"
+                ],
+                "summary": "Cancel a deposit request",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Request ID",
+                        "name": "requestId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "status cancelled",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpWalletRequestResp"
+                        }
+                    },
+                    "404": {
+                        "description": "not found or not yours (code 1066)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "already approved, rejected or cancelled (code 1067)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me/password": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Checks the current password, stores the new one and ends every other session of the user.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "User"
+                ],
+                "summary": "Change password",
+                "parameters": [
+                    {
+                        "description": "Request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpChangePasswordReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespBase"
+                        }
+                    },
+                    "400": {
+                        "description": "current password incorrect (code 1056) or invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me/wallets": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "User"
+                ],
+                "summary": "Get user wallets",
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpGetUserWalletsResp"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me/withdraw-requests": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "User"
+                ],
+                "summary": "List your withdraw requests",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "pending, approved, rejected or cancelled",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "nextCursor of the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size, 1-200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "newest first",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpWalletRequestListResp"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me/withdraw-requests/{requestId}/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Only while it is pending.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "User"
+                ],
+                "summary": "Cancel a withdraw request",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Request ID",
+                        "name": "requestId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "status cancelled",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpWalletRequestResp"
+                        }
+                    },
+                    "404": {
+                        "description": "not found or not yours (code 1066)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "already approved, rejected or cancelled (code 1067)",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
                         }
                     }
                 }
@@ -870,8 +1299,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "Wallet"
+                    "User"
                 ],
                 "summary": "Wallet transfer",
                 "parameters": [
@@ -925,149 +1353,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/user/info": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "tags": [
-                    "V1",
-                    "User"
-                ],
-                "summary": "Get user Info",
-                "responses": {
-                    "200": {
-                        "description": "Response",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpUserInfoResp"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespError"
-                        }
-                    }
-                }
-            },
-            "put": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "V1",
-                    "User"
-                ],
-                "summary": "Update user info",
-                "parameters": [
-                    {
-                        "description": "Request",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpUpdateUserInfoReq"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Response",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespBase"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespError"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/user/password": {
-            "put": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Checks the current password, stores the new one and ends every other session of the user.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "V1",
-                    "User"
-                ],
-                "summary": "Change password",
-                "parameters": [
-                    {
-                        "description": "Request",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpChangePasswordReq"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Response",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespBase"
-                        }
-                    },
-                    "400": {
-                        "description": "current password incorrect (code 1056) or invalid body",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespError"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/user/wallets": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "V1",
-                    "User",
-                    "Wallet"
-                ],
-                "summary": "Get user wallets",
-                "responses": {
-                    "200": {
-                        "description": "Response",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpGetUserWalletsResp"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpRespError"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/wallets/{walletId}": {
             "get": {
                 "security": [
@@ -1076,8 +1361,7 @@ const docTemplate = `{
                     }
                 ],
                 "tags": [
-                    "V1",
-                    "Wallet"
+                    "User"
                 ],
                 "summary": "Get wallet",
                 "parameters": [
@@ -1117,8 +1401,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "Wallet"
+                    "User"
                 ],
                 "summary": "Get wallet balance record",
                 "parameters": [
@@ -1183,8 +1466,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "Wallet"
+                    "User"
                 ],
                 "summary": "Request a deposit",
                 "parameters": [
@@ -1201,7 +1483,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/types.HttpDepositRequestReq"
+                            "$ref": "#/definitions/types.HttpWalletRequestReq"
                         }
                     }
                 ],
@@ -1209,7 +1491,7 @@ const docTemplate = `{
                     "200": {
                         "description": "the request, status pending",
                         "schema": {
-                            "$ref": "#/definitions/types.HttpDepositRequestResp"
+                            "$ref": "#/definitions/types.HttpWalletRequestResp"
                         }
                     },
                     "400": {
@@ -1225,7 +1507,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "too many requests waiting for approval (code 1065)",
+                        "description": "too many deposit requests waiting for approval (code 1065)",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -1245,8 +1527,7 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "Wallet"
+                    "User"
                 ],
                 "summary": "Get wallet balance record",
                 "parameters": [
@@ -1286,60 +1567,60 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/wallets/{walletId}/withdraw": {
+        "/api/v1/wallets/{walletId}/withdraw-requests": {
             "post": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
+                "description": "Asks for money to be taken out of one of your wallets. Nothing moves until the admin approves it; the balance is checked again then.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "V1",
-                    "Wallet"
+                    "User"
                 ],
-                "summary": "Wallet withdraw",
+                "summary": "Request a withdraw",
                 "parameters": [
-                    {
-                        "description": "Request",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/types.HttpWalletWithdrawReq"
-                        }
-                    },
-                    {
-                        "type": "string",
-                        "description": "Carry out a repeated request only once (max 64 chars)",
-                        "name": "Idempotency-Key",
-                        "in": "header"
-                    },
                     {
                         "type": "string",
                         "description": "Wallet ID",
                         "name": "walletId",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "Request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpWalletRequestReq"
+                        }
                     }
                 ],
                 "responses": {
                     "200": {
-                        "description": "Response",
+                        "description": "the request, status pending",
                         "schema": {
-                            "$ref": "#/definitions/types.HttpRespBase"
+                            "$ref": "#/definitions/types.HttpWalletRequestResp"
                         }
                     },
                     "400": {
-                        "description": "invalid body or insufficient balance",
+                        "description": "invalid body, or more than the current balance",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
                     },
-                    "422": {
-                        "description": "Idempotency-Key reused for a different request",
+                    "404": {
+                        "description": "wallet not found or not yours",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "409": {
+                        "description": "too many withdraw requests waiting for approval (code 1065)",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -1627,66 +1908,24 @@ const docTemplate = `{
                 }
             }
         },
-        "types.HttpDepositRequest": {
+        "types.HttpCurrencyTotal": {
             "type": "object",
             "properties": {
                 "amount": {
                     "type": "string",
-                    "example": "12.5"
+                    "example": "1250.5"
                 },
-                "createdAt": {
-                    "description": "unix ms",
+                "count": {
                     "type": "integer",
-                    "example": 1764682120000
+                    "example": 3
                 },
                 "currency": {
                     "type": "string",
                     "example": "usd"
-                },
-                "depositHistoryId": {
-                    "description": "DepositHistoryId is the wallet history entry of an approved deposit",
-                    "type": "string",
-                    "example": "1868470184529121290"
-                },
-                "id": {
-                    "type": "string",
-                    "example": "1868470184529121281"
-                },
-                "note": {
-                    "type": "string",
-                    "example": "bank transfer ref 8812"
-                },
-                "reviewNote": {
-                    "description": "ReviewNote is the reason given for a rejection",
-                    "type": "string",
-                    "example": "no matching bank transfer"
-                },
-                "reviewedAt": {
-                    "description": "unix ms",
-                    "type": "integer",
-                    "example": 1764682120000
-                },
-                "reviewedBy": {
-                    "description": "ReviewedBy is the admin who approved or rejected it",
-                    "type": "string",
-                    "example": "0190a000-0000-7000-8000-0000000ad818"
-                },
-                "status": {
-                    "description": "Status: pending, approved, rejected or cancelled",
-                    "type": "string",
-                    "example": "pending"
-                },
-                "userId": {
-                    "type": "string",
-                    "example": "f47ac10b-58cc-0372-8567-0e02b2c3d479"
-                },
-                "walletId": {
-                    "type": "string",
-                    "example": "4eb4a439-af97-46e4-8a0c-6d568281c43a"
                 }
             }
         },
-        "types.HttpDepositRequestListResp": {
+        "types.HttpDashboardActivityResp": {
             "type": "object",
             "properties": {
                 "code": {
@@ -1694,49 +1933,91 @@ const docTemplate = `{
                     "example": 3000
                 },
                 "data": {
+                    "description": "Data: one entry per UTC day, oldest first, today last.",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/types.HttpDepositRequest"
+                        "$ref": "#/definitions/types.HttpDashboardDay"
                     }
                 },
                 "message": {
                     "type": "string",
                     "example": "ok"
                 },
-                "nextCursor": {
-                    "description": "NextCursor fetches the next (older) page (?cursor=); empty on the last page.",
-                    "type": "string",
-                    "example": "1868470184529121280"
-                },
                 "requestId": {
                     "type": "string",
                     "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
                 }
             }
         },
-        "types.HttpDepositRequestReq": {
+        "types.HttpDashboardDay": {
             "type": "object",
-            "required": [
-                "amount",
-                "currency"
-            ],
             "properties": {
-                "amount": {
+                "date": {
                     "type": "string",
-                    "example": "12.50"
+                    "example": "2026-12-03"
                 },
-                "currency": {
-                    "type": "string",
-                    "example": "usd"
+                "deposits": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.HttpCurrencyTotal"
+                    }
                 },
-                "note": {
-                    "type": "string",
-                    "maxLength": 255,
-                    "example": "bank transfer ref 8812"
+                "newUsers": {
+                    "type": "integer",
+                    "example": 4
+                },
+                "transfers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.HttpCurrencyTotal"
+                    }
+                },
+                "withdraws": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.HttpCurrencyTotal"
+                    }
                 }
             }
         },
-        "types.HttpDepositRequestResp": {
+        "types.HttpDashboardSummary": {
+            "type": "object",
+            "properties": {
+                "balances": {
+                    "description": "Balances: all money held, per currency; count is the wallets holding some.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.HttpCurrencyTotal"
+                    }
+                },
+                "pendingDeposits": {
+                    "description": "PendingDeposits: deposit requests waiting for review, per currency.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.HttpCurrencyTotal"
+                    }
+                },
+                "pendingWithdraws": {
+                    "description": "PendingWithdraws: withdraw requests waiting for review, per currency.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.HttpCurrencyTotal"
+                    }
+                },
+                "today": {
+                    "description": "Today: activity so far today (UTC).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/types.HttpDashboardDay"
+                        }
+                    ]
+                },
+                "users": {
+                    "$ref": "#/definitions/types.HttpDashboardUsers"
+                }
+            }
+        },
+        "types.HttpDashboardSummaryResp": {
             "type": "object",
             "properties": {
                 "code": {
@@ -1744,7 +2025,7 @@ const docTemplate = `{
                     "example": 3000
                 },
                 "data": {
-                    "$ref": "#/definitions/types.HttpDepositRequest"
+                    "$ref": "#/definitions/types.HttpDashboardSummary"
                 },
                 "message": {
                     "type": "string",
@@ -1753,6 +2034,28 @@ const docTemplate = `{
                 "requestId": {
                     "type": "string",
                     "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
+                }
+            }
+        },
+        "types.HttpDashboardUsers": {
+            "type": "object",
+            "properties": {
+                "activated": {
+                    "type": "integer",
+                    "example": 110
+                },
+                "blocked": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "initialized": {
+                    "description": "created, not yet activated",
+                    "type": "integer",
+                    "example": 8
+                },
+                "total": {
+                    "type": "integer",
+                    "example": 120
                 }
             }
         },
@@ -2110,7 +2413,7 @@ const docTemplate = `{
                 }
             }
         },
-        "types.HttpRejectDepositRequestReq": {
+        "types.HttpRejectRequestReq": {
             "type": "object",
             "properties": {
                 "reason": {
@@ -2283,7 +2586,99 @@ const docTemplate = `{
                 }
             }
         },
-        "types.HttpWalletWithdrawReq": {
+        "types.HttpWalletRequest": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "12.5"
+                },
+                "createdAt": {
+                    "description": "unix ms",
+                    "type": "integer",
+                    "example": 1764682120000
+                },
+                "currency": {
+                    "type": "string",
+                    "example": "usd"
+                },
+                "historyId": {
+                    "description": "HistoryId is the wallet history entry of an approved request",
+                    "type": "string",
+                    "example": "1868470184529121290"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "1868470184529121281"
+                },
+                "kind": {
+                    "description": "Kind: deposit or withdraw",
+                    "type": "string",
+                    "example": "deposit"
+                },
+                "note": {
+                    "type": "string",
+                    "example": "bank transfer ref 8812"
+                },
+                "reviewNote": {
+                    "description": "ReviewNote is the reason given for a rejection",
+                    "type": "string",
+                    "example": "no matching bank transfer"
+                },
+                "reviewedAt": {
+                    "description": "unix ms",
+                    "type": "integer",
+                    "example": 1764682120000
+                },
+                "reviewedBy": {
+                    "description": "ReviewedBy is the admin who approved or rejected it",
+                    "type": "string",
+                    "example": "0190a000-0000-7000-8000-0000000ad818"
+                },
+                "status": {
+                    "description": "Status: pending, approved, rejected or cancelled",
+                    "type": "string",
+                    "example": "pending"
+                },
+                "userId": {
+                    "type": "string",
+                    "example": "f47ac10b-58cc-0372-8567-0e02b2c3d479"
+                },
+                "walletId": {
+                    "type": "string",
+                    "example": "4eb4a439-af97-46e4-8a0c-6d568281c43a"
+                }
+            }
+        },
+        "types.HttpWalletRequestListResp": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer",
+                    "example": 3000
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.HttpWalletRequest"
+                    }
+                },
+                "message": {
+                    "type": "string",
+                    "example": "ok"
+                },
+                "nextCursor": {
+                    "description": "NextCursor fetches the next (older) page (?cursor=); empty on the last page.",
+                    "type": "string",
+                    "example": "1868470184529121280"
+                },
+                "requestId": {
+                    "type": "string",
+                    "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
+                }
+            }
+        },
+        "types.HttpWalletRequestReq": {
             "type": "object",
             "required": [
                 "amount",
@@ -2300,7 +2695,28 @@ const docTemplate = `{
                 },
                 "note": {
                     "type": "string",
-                    "maxLength": 255
+                    "maxLength": 255,
+                    "example": "bank transfer ref 8812"
+                }
+            }
+        },
+        "types.HttpWalletRequestResp": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer",
+                    "example": 3000
+                },
+                "data": {
+                    "$ref": "#/definitions/types.HttpWalletRequest"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "ok"
+                },
+                "requestId": {
+                    "type": "string",
+                    "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
                 }
             }
         }
