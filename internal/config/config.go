@@ -1,45 +1,84 @@
 package config
 
 import (
-	"github.com/spf13/viper"
 	"log"
+	"strings"
+
+	"github.com/spf13/viper"
 )
 
 const (
 	configPath = "config"
+
+	// envPrefix: any config key in config.yaml can be overridden by an env var,
+	// e.g. db.postgres.password -> T7_DB_POSTGRES_PASSWORD, auth.jwtSecret -> T7_AUTH_JWTSECRET
+	envPrefix = "T7"
 )
 
 type Config struct {
-	Env     string
+	Env     string // prod (default) | dev: dev serves Swagger
 	Service struct {
 		Port int
+		// MetricsPort serves /metrics on its own listener so it stays off the
+		// public port; 0 disables it.
+		MetricsPort int
+		// TrustedProxies are the proxy/load balancer addresses (IPs or CIDRs) whose
+		// X-Forwarded-For header is believed. Empty: use the connection's address.
+		TrustedProxies []string
+		// NodeId (0-1023) makes this instance's snowflake ids unique; give every
+		// replica its own. -1: lease a free one from Redis (see idgen.Lease).
+		NodeId int
+		// MaxBodyBytes caps request bodies (default 1 MiB).
+		MaxBodyBytes int64
 	}
 	Log struct {
-		Format  string // json(default) | console
-		Level   string // debug(default) | info | warn | error
-		Version string // commit id
+		Format string // json(default) | console
+		Level  string // info(default) | debug | warn | error
 	}
 	Auth struct {
 		RbacModelPath string
+		// JwtSecret signs new access tokens.
+		JwtSecret string
+		// JwtPreviousSecrets still verify tokens (and nothing else), so the signing
+		// secret can be rotated without logging everyone out: move the old secret
+		// here, and remove it once its tokens expired (access token lifetime).
+		JwtPreviousSecrets []string
+		// AccessTokenTtlMinutes: lifetime of access tokens (default 10). Most routes
+		// only verify the signature, so a logged-out access token keeps working on
+		// them until it expires.
+		AccessTokenTtlMinutes int
+		// RefreshTokenTtlHours: a session ends if not refreshed for this long (default 168).
+		RefreshTokenTtlHours int
+		// MaxSessionDays: a session ends this long after login however often it
+		// is refreshed; the user logs in again (default 30).
+		MaxSessionDays int
+		Login          struct {
+			// failed logins allowed per username / per client IP within the window;
+			// 0 uses the default
+			MaxFailuresPerUser int
+			MaxFailuresPerIp   int
+			WindowMinutes      int
+		}
+	}
+	// RateLimit: requests per minute; 0 uses the default.
+	RateLimit struct {
+		MoneyPerUser   int // deposit, withdraw, transfer (default 60)
+		RefreshPerIp   int // token refresh (default 60)
+		AccountPerUser int // password and profile changes (default 20)
 	}
 	Db struct {
-		Sql struct {
-			Db         string
-			Host       string
-			Port       int
-			Username   string
-			Password   string
-			Connection struct {
-				Min int
-				Max int
-			}
-		}
-		NoSql struct {
-			Db       string
+		Postgres struct {
 			Host     string
 			Port     int
-			Username string
+			User     string
 			Password string
+			Name     string
+			SslMode  string // disable | require | verify-full ...
+			MaxConns int
+			MinConns int // idle connections kept open
+			// MigrateOnStart applies pending migrations at startup (under an advisory
+			// lock, so concurrent replicas are safe).
+			MigrateOnStart bool
 		}
 	}
 	Cache struct {
@@ -54,6 +93,9 @@ func New() *Config {
 	viper.SetConfigType("yaml")
 	viper.AddConfigPath(configPath)
 	viper.SetConfigName("config")
+	viper.SetEnvPrefix(envPrefix)
+	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	viper.AutomaticEnv()
 
 	cfg := &Config{}
 	if err := viper.ReadInConfig(); err != nil {

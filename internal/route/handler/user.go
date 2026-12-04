@@ -2,94 +2,55 @@ package handler
 
 import (
 	"github.com/Template7/backend/api/types"
-	"github.com/Template7/backend/internal/auth"
-	middleware "github.com/Template7/backend/internal/route/middleWare"
+	"github.com/Template7/backend/internal/models"
+	"github.com/Template7/backend/internal/route/middleware"
+	"github.com/Template7/backend/internal/route/response"
 	"github.com/Template7/backend/internal/t7Error"
 	"github.com/Template7/backend/internal/user"
-	"github.com/Template7/common/logger"
-	"github.com/Template7/common/models"
 	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	v1 "github.com/Template7/protobuf/gen/proto/template7/wallet"
 	"github.com/gin-gonic/gin"
-	"net/http"
 )
 
-const pendingUserId = "pendingUserId"
-
 type UserController struct {
-	userService *user.Service
-	authService auth.Auth
-	log         *logger.Logger
+	userService user.Service
 }
 
-func NewUserController(service *user.Service, authService auth.Auth, log *logger.Logger) *UserController {
-	return &UserController{
-		userService: service,
-		authService: authService,
-		log:         log.With("userService", "userController"),
+func NewUserController(service user.Service) *UserController {
+	return &UserController{userService: service}
+}
+
+// currentUserId reads the authenticated user id; on failure the response is already written.
+func currentUserId(c *gin.Context) (string, bool) {
+	userId, ok := middleware.CurrentUserId(c)
+	if !ok {
+		response.Error(c, t7Error.InvalidToken.WithDetail("no user id in context"))
 	}
+	return userId, ok
 }
 
 // GetUserInfo
 // @Summary Get user Info
-// @Tags V1,User
+// @Tags User
 // @version 1.0
 // @Success 200 {object} types.HttpUserInfoResp "Response"
 // @failure 400 {object} types.HttpRespError
 // @Security BearerAuth
-// @Router /api/v1/user/info [get]
+// @Router /api/v1/me [get]
 func (u *UserController) GetUserInfo(c *gin.Context) {
-	log := u.log.WithContext(c)
-	log.Debug("handle get user info")
-
-	uId, ok := c.Get(middleware.UserId)
+	userId, ok := currentUserId(c)
 	if !ok {
-		log.Warn("no user id from the previous middleware")
-		c.JSON(http.StatusUnauthorized, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidToken.Code),
-			Message:   t7Error.InvalidToken.Message,
-		})
-		return
-	}
-	userId, ok := uId.(string)
-	if !ok {
-		log.With("uId", uId).Error("type assertion fail")
-		c.JSON(http.StatusUnauthorized, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidToken.Code),
-			Message:   t7Error.InvalidToken.Message,
-		})
 		return
 	}
 
-	info, err := u.userService.GetInfo(c, userId)
+	info, err := u.userService.GetInfo(c.Request.Context(), userId)
 	if err != nil {
-		log.WithError(err).Error("fail to get user info")
-		defer c.Abort()
-		t7Err, ok := t7Error.ToT7Error(err)
-		if !ok {
-			log.WithError(err).Error("unknown error")
-			c.JSON(http.StatusInternalServerError, types.HttpRespBase{
-				RequestId: c.GetHeader(middleware.HeaderRequestId),
-				Code:      int(t7Error.Unknown.Code),
-				Message:   t7Error.Unknown.Message,
-			})
-		}
-		c.JSON(t7Err.GetStatus(), types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Err.Code),
-			Message:   t7Err.Message,
-		})
+		response.Error(c, err)
 		return
 	}
 
-	resp := types.HttpUserInfoResp{
-		HttpRespBase: types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      types.HttpRespCodeOk,
-			Message:   types.HttpRespMsgOk,
-		},
+	response.JSON(c, types.HttpUserInfoResp{
+		HttpRespBase: response.Ok(c),
 		Data: types.HttpUserInfoRespData{
 			UserId:   info.GetUserId(),
 			Role:     authV1.Role_name[int32(info.GetRole())],
@@ -97,115 +58,41 @@ func (u *UserController) GetUserInfo(c *gin.Context) {
 			Nickname: info.GetNickname(),
 			Email:    info.GetEmail(),
 		},
-	}
-	c.JSON(http.StatusOK, resp)
+	})
 }
 
 // CreateUser
 // @Summary Create user
-// @Tags V1,User
+// @Description Creates the user with a default wallet and returns a one-time activation code (valid 24h).
+// @Description The code is empty if it couldn't be stored; issue one with POST /admin/v1/users/{userId}/activation-code.
+// @Tags Admin
 // @version 1.0
 // @Param request body types.HttpCreateUserReq true "Request"
 // @produce json
 // @Success 200 {object} types.HttpCreateUserResp "Response"
 // @failure 400 {object} types.HttpRespError
+// @failure 409 {object} types.HttpRespError "username taken"
 // @Security BearerAuth
-// @Router /admin/v1/user [post]
+// @Router /admin/v1/users [post]
 func (u *UserController) CreateUser(c *gin.Context) {
-	log := u.log.WithContext(c)
-	log.Debug("handle create user")
-
 	var req types.HttpCreateUserReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		log.WithError(err).Warn("invalid body")
-		c.JSON(http.StatusBadRequest, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidBody.Code),
-			Message:   t7Error.InvalidBody.Message,
-		})
-		c.Abort()
+		response.BindError(c, err)
 		return
 	}
 
-	userId, err := u.authService.CreateUser(c, req.ToProto())
-	if err != nil {
-		defer c.Abort()
-		log.WithError(err).Error("fail to create user")
-		t7Err, ok := t7Error.ToT7Error(err)
-		if !ok {
-			log.WithError(err).Error("unknown error")
-			c.JSON(http.StatusInternalServerError, types.HttpRespBase{
-				RequestId: c.GetHeader(middleware.HeaderRequestId),
-				Code:      int(t7Error.Unknown.Code),
-				Message:   t7Error.Unknown.Message,
-			})
-			return
-		}
-		c.JSON(t7Err.GetStatus(), types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Err.Code),
-			Message:   t7Err.Message,
-		})
-		return
-	}
-
-	c.Set(pendingUserId, userId)
-}
-
-func (u *UserController) HandleActivationCode(c *gin.Context) {
-	log := u.log.WithContext(c)
-	log.Debug("handle user activation code")
-
-	uId, ok := c.Get(pendingUserId)
+	actorId, ok := currentUserId(c)
 	if !ok {
-		log.Warn("no pending user id from the previous middleware")
-		c.JSON(http.StatusUnauthorized, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidToken.Code),
-			Message:   t7Error.InvalidToken.Message,
-		})
 		return
 	}
-
-	userId, ok := uId.(string)
-	if !ok {
-		log.With("userId", uId).Error("type assertion fail")
-		c.JSON(http.StatusUnauthorized, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidToken.Code),
-			Message:   t7Error.InvalidToken.Message,
-		})
-		c.Abort()
-		return
-	}
-
-	actCode, err := u.authService.GenActivationCode(c, userId)
+	userId, actCode, err := u.userService.CreateUser(c.Request.Context(), actorId, req.ToProto())
 	if err != nil {
-		log.WithError(err).Error("fail to gen user activation code")
-		t7Err, ok := t7Error.ToT7Error(err)
-		if !ok {
-			log.WithError(err).Error("unknown error")
-			c.JSON(http.StatusInternalServerError, types.HttpRespBase{
-				RequestId: c.GetHeader(middleware.HeaderRequestId),
-				Code:      int(t7Error.Unknown.Code),
-				Message:   t7Error.Unknown.Message,
-			})
-			return
-		}
-		c.JSON(t7Err.GetStatus(), types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Err.Code),
-			Message:   t7Err.Message,
-		})
+		response.Error(c, err)
 		return
 	}
 
-	c.JSON(http.StatusOK, types.HttpCreateUserResp{
-		HttpRespBase: types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      types.HttpRespCodeOk,
-			Message:   types.HttpRespMsgOk,
-		},
+	response.JSON(c, types.HttpCreateUserResp{
+		HttpRespBase: response.Ok(c),
 		Data: types.HttpCreateUserRespData{
 			UserId:         userId,
 			ActivationCode: actCode,
@@ -213,229 +100,127 @@ func (u *UserController) HandleActivationCode(c *gin.Context) {
 	})
 }
 
-func (u *UserController) ActivateUser(c *gin.Context) {
-	log := u.log.WithContext(c)
-	log.Debug("activate user")
+// ReissueActivationCode
+// @Summary Issue a new activation code
+// @Description Replaces the activation code of an account that is not activated yet (valid 24h).
+// @Tags Admin
+// @version 1.0
+// @Param userId path string true "User ID"
+// @produce json
+// @Success 200 {object} types.HttpReissueActivationCodeResp "Response"
+// @failure 400 {object} types.HttpRespError "account already activated"
+// @failure 404 {object} types.HttpRespError "user not found"
+// @Security BearerAuth
+// @Router /admin/v1/users/{userId}/activation-code [post]
+func (u *UserController) ReissueActivationCode(c *gin.Context) {
+	actorId, ok := currentUserId(c)
+	if !ok {
+		return
+	}
+	code, err := u.userService.ReissueActivationCode(c.Request.Context(), actorId, c.Param("userId"))
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.JSON(c, types.HttpReissueActivationCodeResp{
+		HttpRespBase: response.Ok(c),
+		Data:         types.HttpReissueActivationCodeRespData{ActivationCode: code},
+	})
+}
 
+// ActivateUser
+// @Summary Activate user
+// @Tags Admin
+// @version 1.0
+// @Param request body types.HttpActivateUserReq true "Request"
+// @Param userId path string true "User ID"
+// @produce json
+// @Success 200 {object} types.HttpActivateUserResp "Response"
+// @failure 400 {object} types.HttpRespError "invalid or expired activation code"
+// @Security BearerAuth
+// @Router /admin/v1/users/{userId}/activate [post]
+func (u *UserController) ActivateUser(c *gin.Context) {
 	var req types.HttpActivateUserReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		log.WithError(err).Warn("invalid body")
-		c.JSON(http.StatusBadRequest, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidBody.Code),
-			Message:   t7Error.InvalidBody.Message,
-		})
+		response.BindError(c, err)
 		return
 	}
 
-	userId := c.Param("userId")
-
-	act := u.authService.ActivateUser(c, userId, req.ActivationCode)
-	if !act {
-		log.With("userId", userId).Info("user activate fail")
-	} else {
-		log.With("userId", userId).Info("user activated")
+	actorId, ok := currentUserId(c)
+	if !ok {
+		return
+	}
+	if err := u.userService.ActivateUser(c.Request.Context(), actorId, c.Param("userId"), req.ActivationCode); err != nil {
+		response.Error(c, err)
+		return
 	}
 
-	c.JSON(http.StatusOK, types.HttpActivateUserResp{
-		HttpRespBase: types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      types.HttpRespCodeOk,
-			Message:   types.HttpRespMsgOk,
-		},
-		Data: types.HttpActivateUserRespData{
-			Success: act,
-		},
+	response.JSON(c, types.HttpActivateUserResp{
+		HttpRespBase: response.Ok(c),
+		Data:         types.HttpActivateUserRespData{Success: true},
 	})
 }
 
 // UpdateUser
 // @Summary Update user info
-// @Tags V1,User
+// @Tags User
 // @version 1.0
 // @Param request body types.HttpUpdateUserInfoReq true "Request"
 // @produce json
 // @Success 200 {object} types.HttpRespBase "Response"
 // @failure 400 {object} types.HttpRespError
 // @Security BearerAuth
-// @Router /api/v1/user/info [put]
+// @Router /api/v1/me [put]
 func (u *UserController) UpdateUser(c *gin.Context) {
-	log := u.log.WithContext(c)
-	log.Debug("handle update user")
-
 	var req types.HttpUpdateUserInfoReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		log.WithError(err).Warn("invalid body")
-		c.JSON(http.StatusBadRequest, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidBody.Code),
-			Message:   t7Error.InvalidBody.Message,
-		})
+		response.BindError(c, err)
 		return
 	}
-
-	uId, ok := c.Get(middleware.UserId)
+	userId, ok := currentUserId(c)
 	if !ok {
-		log.Warn("no user id from the previous middleware")
-		c.JSON(http.StatusUnauthorized, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidToken.Code),
-			Message:   t7Error.InvalidToken.Message,
-		})
-		return
-	}
-	userId, ok := uId.(string)
-	if !ok {
-		log.With("uId", uId).Error("type assertion fail")
-		c.JSON(http.StatusUnauthorized, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidToken.Code),
-			Message:   t7Error.InvalidToken.Message,
-		})
 		return
 	}
 
-	data := models.UserInfo{
-		Nickname: req.Nickname,
-	}
-	if err := u.userService.UpdateInfo(c, userId, data); err != nil {
-		defer c.Abort()
-		log.WithError(err).Error("fail to update user info")
-		t7Err, ok := t7Error.ToT7Error(err)
-		if !ok {
-			log.WithError(err).Error("unknown error")
-			c.JSON(http.StatusInternalServerError, types.HttpRespBase{
-				RequestId: c.GetHeader(middleware.HeaderRequestId),
-				Code:      int(t7Error.Unknown.Code),
-				Message:   t7Error.Unknown.Message,
-			})
-			return
-		}
-		c.JSON(t7Err.GetStatus(), types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Err.Code),
-			Message:   t7Err.Message,
-		})
+	if err := u.userService.UpdateInfo(c.Request.Context(), userId, models.UserInfo{Nickname: req.Nickname}); err != nil {
+		response.Error(c, err)
 		return
 	}
-
-	c.JSON(http.StatusOK, types.HttpRespBase{
-		RequestId: c.GetHeader(middleware.HeaderRequestId),
-		Code:      types.HttpRespCodeOk,
-		Message:   types.HttpRespMsgOk,
-	})
-}
-
-// GetUserWallets
-// @Summary Get user wallets
-// @Tags V1,User,Wallet
-// @version 1.0
-// @produce json
-// @Success 200 {object} types.HttpGetUserWalletsResp "Response"
-// @failure 400 {object} types.HttpRespError
-// @Security BearerAuth
-// @Router /api/v1/user/wallets [get]
-func (u *UserController) GetUserWallets(c *gin.Context) {
-	log := u.log.WithContext(c)
-	log.Debug("handle get user wallets")
-
-	uId, ok := c.Get(middleware.UserId)
-	if !ok {
-		log.Warn("no user id from the previous middleware")
-		c.JSON(http.StatusUnauthorized, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidToken.Code),
-			Message:   t7Error.InvalidToken.Message,
-		})
-		return
-	}
-	userId, ok := uId.(string)
-	if !ok {
-		log.With("uId", uId).Error("type assertion fail")
-		c.JSON(http.StatusUnauthorized, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidToken.Code),
-			Message:   t7Error.InvalidToken.Message,
-		})
-		return
-	}
-
-	uws := u.userService.GetUserWallets(c, userId)
-	rd := make([]types.HttpGetUserWalletsRespData, len(uws))
-	for i, uw := range uws {
-		rd[i] = types.HttpGetUserWalletsRespData{
-			Id: uw.Id,
-			Balances: func(bls []*v1.Balance) []types.HttpGetUserWalletsRespDataBalance {
-				r := make([]types.HttpGetUserWalletsRespDataBalance, len(bls))
-				for i, bl := range bls {
-					r[i] = types.HttpGetUserWalletsRespDataBalance{
-						Currency: bl.Currency.String(),
-						Amount:   bl.Amount,
-					}
-				}
-				return r
-			}(uw.Balances),
-		}
-	}
-
-	c.JSON(http.StatusOK, types.HttpGetUserWalletsResp{
-		HttpRespBase: types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      types.HttpRespCodeOk,
-			Message:   types.HttpRespMsgOk,
-		},
-		Data: rd,
-	})
+	response.JSON(c, response.Ok(c))
 }
 
 // DeleteUser
 // @Summary Delete user
-// @Tags V1,User
+// @Tags Admin
 // @version 1.0
 // @produce json
+// @Description Refused while the user's wallets hold money, and for your own account.
 // @Success 200 {object} types.HttpRespBase "Response"
-// @failure 400 {object} types.HttpRespError
+// @failure 400 {object} types.HttpRespError "own account (code 1061)"
+// @failure 404 {object} types.HttpRespError "user not found"
+// @failure 409 {object} types.HttpRespError "wallets not empty (code 1060)"
 // @Security BearerAuth
 // @Param userId path string true "User ID"
 // @Router /admin/v1/users/{userId} [delete]
 func (u *UserController) DeleteUser(c *gin.Context) {
-	log := u.log.WithContext(c)
-	log.Debug("handle delete user")
-
-	userId := c.Param("userId")
-	if userId == "" {
-		log.Warn("empty user id")
-		c.JSON(http.StatusBadRequest, types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Error.InvalidBody.Code),
-			Message:   t7Error.InvalidBody.Message,
-		})
+	actorId, ok := currentUserId(c)
+	if !ok {
 		return
 	}
+	if err := u.userService.DeleteUser(c.Request.Context(), actorId, c.Param("userId")); err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.JSON(c, response.Ok(c))
+}
 
-	if err := u.authService.DeleteUser(c, userId); err != nil {
-		log.WithError(err).Error("fail to create user")
-		t7Err, ok := t7Error.ToT7Error(err)
-		if !ok {
-			log.WithError(err).Error("unknown error")
-			c.JSON(http.StatusInternalServerError, types.HttpRespBase{
-				RequestId: c.GetHeader(middleware.HeaderRequestId),
-				Code:      int(t7Error.Unknown.Code),
-				Message:   t7Error.Unknown.Message,
-			})
-			return
+func toBalances(bls []*v1.Balance) []types.HttpGetUserWalletsRespDataBalance {
+	r := make([]types.HttpGetUserWalletsRespDataBalance, len(bls))
+	for i, bl := range bls {
+		r[i] = types.HttpGetUserWalletsRespDataBalance{
+			Currency: bl.GetCurrency().String(),
+			Amount:   bl.GetAmount(),
 		}
-		c.JSON(t7Err.GetStatus(), types.HttpRespBase{
-			RequestId: c.GetHeader(middleware.HeaderRequestId),
-			Code:      int(t7Err.Code),
-			Message:   t7Err.Message,
-		})
-		return
 	}
-
-	c.JSON(http.StatusOK, types.HttpRespBase{
-		RequestId: c.GetHeader(middleware.HeaderRequestId),
-		Code:      types.HttpRespCodeOk,
-		Message:   types.HttpRespMsgOk,
-	})
+	return r
 }

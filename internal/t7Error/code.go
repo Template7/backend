@@ -2,169 +2,261 @@ package t7Error
 
 import "net/http"
 
+// Codes are part of the public API: never reorder or delete a line, replace a
+// retired code with _ so the ones after it keep their values, and add new codes
+// at the end.
 const (
-	codeUnAuthorized Code = iota + 1024
-	codeInvalidBody
-	codeDbConnectionFail
-	codeDbOperationFail
-	codeInvalidDocumentId
-	codeHttpOperationFail
-	codeHttpUnexpectedResponseCode
-	codeHashFail
+	_                   Code = iota + 1024 // retired: UnAuthorized
+	codeInvalidBody                        // 1025
+	_                                      // retired: DbConnectionFail
+	codeDbOperationFail                    // 1027
+	_                                      // retired: InvalidDocumentId
+	_                                      // retired: HttpOperationFail
+	_                                      // retired: HttpUnexpectedResponseCode
+	codeHashFail                           // 1031
 	codeUserNotfound
 	codeUserAlreadyExist
 	codeSignInFail
-	codeVerifyCodeExpired
+	_ // retired: VerifyCodeExpired
 	codeIncorrectVerifyCode
 	codeRedisOperationFail
 	codeTokenSignFail
 	codeTokenAssertionFail
 	codeInvalidToken
-	codeDecodeFail
+	_ // retired: DecodeFail
 	codeWalletNotFound
-	codePasswordIncorrect
+	_ // retired: PasswordIncorrect
 	codeUserHasNoRole
 	codeBlockedAccount
 	codeUnknown
-)
-
-const (
-	typeAuth Type = iota + 32
-	typeInvalidData
-	typeDb
-	typeRedis
-	typeNetwork
-	typeOther
+	codeInsufficientBalance
+	codeForbidden
+	codeAccountNotActivated
+	codeTooManyAttempts
+	codeReceiverWalletNotFound
+	codeIdempotencyKeyReused
+	codeNotReady
+	codeInvalidRefreshToken
+	codeSessionEnded
+	codeWrongPassword
+	codeTooManyRequests
+	codePayloadTooLarge
+	codeRouteNotFound
+	codeWalletNotEmpty
+	codeCannotChangeOwnAccount
+	_ // retired: LastAdmin
+	codeBalanceLimitExceeded
+	codeReceiverNotActive
+	codeTooManyPendingRequests
+	codeRequestNotFound
+	codeRequestNotPending
 )
 
 var (
 	Unknown = &Error{
 		Code:    codeUnknown,
 		Message: "unknown",
-		Type:    typeOther,
+		status:  http.StatusInternalServerError,
 	}
 
 	BlockedAccount = &Error{
 		Code:    codeBlockedAccount,
 		Message: "blocked account",
-		Type:    typeAuth,
 		status:  http.StatusForbidden,
 	}
 
 	UserHasNoRole = &Error{
 		Code:    codeUserHasNoRole,
 		Message: "user has no role",
-		Type:    typeAuth,
-	}
-
-	PasswordIncorrect = &Error{
-		Code:    codePasswordIncorrect,
-		Message: "password incorrect",
-		Type:    typeAuth,
-	}
-
-	UnAuthorized = &Error{
-		Code:    codeUnAuthorized,
-		Message: "token unauthorized",
-		Type:    typeAuth,
+		status:  http.StatusForbidden,
 	}
 
 	InvalidBody = &Error{
 		Code:    codeInvalidBody,
 		Message: "invalid body",
-		Type:    typeInvalidData,
+		status:  http.StatusBadRequest,
 	}
 
-	DbConnectionFail = &Error{
-		Code:    codeDbConnectionFail,
-		Message: "db connection fail",
-		Type:    typeDb,
-	}
 	DbOperationFail = &Error{
 		Code:    codeDbOperationFail,
 		Message: "db operation fail",
-		Type:    typeDb,
-	}
-	InvalidDocumentId = &Error{
-		Code:    codeInvalidDocumentId,
-		Message: "invalid document id",
-		Type:    typeInvalidData,
+		status:  http.StatusInternalServerError,
 	}
 
-	HttpOperationFail = &Error{
-		Code:    codeHttpOperationFail,
-		Message: "http operation fail",
-		Type:    typeNetwork,
-	}
-	HttpUnexpectedResponseCode = &Error{
-		Code:    codeHttpUnexpectedResponseCode,
-		Message: "http unexpected response code",
-		Type:    typeInvalidData,
-	}
 	HashFail = &Error{
 		Code:    codeHashFail,
 		Message: "Hash fail",
-		Type:    typeAuth,
+		status:  http.StatusInternalServerError,
 	}
 
 	UserNotfound = &Error{
 		Code:    codeUserNotfound,
 		Message: "user not found",
-		Type:    typeInvalidData,
+		status:  http.StatusNotFound,
 	}
 	UserAlreadyExist = &Error{
 		Code:    codeUserAlreadyExist,
 		Message: "user already exist",
-		Type:    typeInvalidData,
+		status:  http.StatusConflict,
 	}
 	SignInFail = &Error{
 		Code:    codeSignInFail,
 		Message: "Invalid user name or password",
-		Type:    typeInvalidData,
+		status:  http.StatusUnauthorized,
 	}
 
-	VerifyCodeExpired = &Error{
-		Code:    codeVerifyCodeExpired,
-		Message: "verify code expired",
-		Type:    typeInvalidData,
-	}
 	IncorrectVerifyCode = &Error{
 		Code:    codeIncorrectVerifyCode,
 		Message: "incorrect verify code",
-		Type:    typeInvalidData,
+		status:  http.StatusBadRequest,
 	}
 
 	RedisOperationFail = &Error{
 		Code:    codeRedisOperationFail,
 		Message: "redis operation fail",
-		Type:    typeRedis,
+		status:  http.StatusInternalServerError,
 	}
 
 	TokenSignFail = &Error{
 		Code:    codeTokenSignFail,
 		Message: "token sign fail",
-		Type:    typeAuth,
+		status:  http.StatusInternalServerError,
 	}
 	TokenAssertionFail = &Error{
 		Code:    codeTokenAssertionFail,
 		Message: "token assertion fail",
-		Type:    typeInvalidData,
+		status:  http.StatusUnauthorized,
 	}
 	InvalidToken = &Error{
 		Code:    codeInvalidToken,
 		Message: "invalid token",
-		Type:    typeAuth,
-	}
-
-	DecodeFail = &Error{
-		Code:    codeDecodeFail,
-		Message: "decode fail",
-		Type:    typeInvalidData,
+		status:  http.StatusUnauthorized,
 	}
 
 	WalletNotFound = &Error{
 		Code:    codeWalletNotFound,
 		Message: "wallet not found",
-		Type:    typeDb,
+		status:  http.StatusNotFound,
+	}
+	ReceiverWalletNotFound = &Error{
+		Code:    codeReceiverWalletNotFound,
+		Message: "receiver wallet not found",
+		status:  http.StatusNotFound,
+	}
+
+	InsufficientBalance = &Error{
+		Code:    codeInsufficientBalance,
+		Message: "insufficient balance",
+		status:  http.StatusBadRequest,
+	}
+
+	IdempotencyKeyReused = &Error{
+		Code:    codeIdempotencyKeyReused,
+		Message: "idempotency key was already used for a different request",
+		status:  http.StatusUnprocessableEntity,
+	}
+
+	Forbidden = &Error{
+		Code:    codeForbidden,
+		Message: "permission denied",
+		status:  http.StatusForbidden,
+	}
+
+	AccountNotActivated = &Error{
+		Code:    codeAccountNotActivated,
+		Message: "account not activated",
+		status:  http.StatusForbidden,
+	}
+
+	TooManyAttempts = &Error{
+		Code:    codeTooManyAttempts,
+		Message: "too many failed attempts, try again later",
+		status:  http.StatusTooManyRequests,
+	}
+
+	InvalidRefreshToken = &Error{
+		Code:    codeInvalidRefreshToken,
+		Message: "invalid or expired refresh token",
+		status:  http.StatusUnauthorized,
+	}
+
+	// SessionEnded: the access token is still valid but its session was logged
+	// out; returned by routes that check the session.
+	SessionEnded = &Error{
+		Code:    codeSessionEnded,
+		Message: "session ended, log in again",
+		status:  http.StatusUnauthorized,
+	}
+
+	WrongPassword = &Error{
+		Code:    codeWrongPassword,
+		Message: "current password is incorrect",
+		status:  http.StatusBadRequest,
+	}
+
+	TooManyRequests = &Error{
+		Code:    codeTooManyRequests,
+		Message: "too many requests, slow down",
+		status:  http.StatusTooManyRequests,
+	}
+
+	PayloadTooLarge = &Error{
+		Code:    codePayloadTooLarge,
+		Message: "request body too large",
+		status:  http.StatusRequestEntityTooLarge,
+	}
+
+	RouteNotFound = &Error{
+		Code:    codeRouteNotFound,
+		Message: "no such endpoint",
+		status:  http.StatusNotFound,
+	}
+
+	WalletNotEmpty = &Error{
+		Code:    codeWalletNotEmpty,
+		Message: "the user's wallets still hold money",
+		status:  http.StatusConflict,
+	}
+
+	CannotChangeOwnAccount = &Error{
+		Code:    codeCannotChangeOwnAccount,
+		Message: "admins can't block, delete or change the role of their own account",
+		status:  http.StatusBadRequest,
+	}
+
+	BalanceLimitExceeded = &Error{
+		Code:    codeBalanceLimitExceeded,
+		Message: "the balance would exceed its maximum",
+		status:  http.StatusBadRequest,
+	}
+
+	ReceiverNotActive = &Error{
+		Code:    codeReceiverNotActive,
+		Message: "the receiver's account can't receive money (blocked or not activated)",
+		status:  http.StatusConflict,
+	}
+
+	TooManyPendingRequests = &Error{
+		Code:    codeTooManyPendingRequests,
+		Message: "too many requests of this kind waiting for approval",
+		status:  http.StatusConflict,
+	}
+
+	RequestNotFound = &Error{
+		Code:    codeRequestNotFound,
+		Message: "request not found",
+		status:  http.StatusNotFound,
+	}
+
+	RequestNotPending = &Error{
+		Code:    codeRequestNotPending,
+		Message: "the request was already approved, rejected or cancelled",
+		status:  http.StatusConflict,
+	}
+
+	NotReady = &Error{
+		Code:    codeNotReady,
+		Message: "service not ready",
+		status:  http.StatusServiceUnavailable,
 	}
 )

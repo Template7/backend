@@ -1,18 +1,53 @@
+# Local stack: backend + PostgreSQL + Redis.
+#   T7_AUTH_JWTSECRET=$(openssl rand -hex 32) docker compose -f build/docker-compose.yaml up --build
 services:
   backend:
     build:
       context: ../
       dockerfile: ./build/Dockerfile
       args:
-        COMMIT_HASH: $(git rev-parse --short  HEAD)
-    #    image: allensyk/template7-backend:latest
-    image: allensyk/template7-backend:arm64
-    container_name: backend
-#    volumes:
-#      - type: bind
-#        source: ./config
-#        target: /backend/config
+        COMMIT_HASH: ${COMMIT_HASH:-unknown} # make image sets it from git
+    image: allensyk/template7-backend:${IMAGE_TAG:-latest}
+    ports:
+      - "8080:8080"
+      - "127.0.0.1:9090:9090" # metrics, local only
+    environment:
+      T7_ENV: dev
+      T7_LOG_FORMAT: console
+      T7_AUTH_JWTSECRET: ${T7_AUTH_JWTSECRET:?set T7_AUTH_JWTSECRET (openssl rand -hex 32)}
+      T7_DB_POSTGRES_HOST: postgres
+      T7_DB_POSTGRES_PASSWORD: template7
+      T7_CACHE_HOST: redis:6379
+      T7_SERVICE_NODEID: "0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
-    command: [ "sleep", "infinity" ]
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: template7
+      POSTGRES_PASSWORD: template7
+      POSTGRES_DB: template7
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql # 18+ keeps data in <major>/docker below it
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "template7"]
+      interval: 5s
+      retries: 10
 
+  redis:
+    image: redis:7
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
 
+volumes:
+  pgdata:

@@ -8,12 +8,14 @@ package main
 
 import (
 	"github.com/Template7/backend/internal"
+	"github.com/Template7/backend/internal/audit"
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache"
 	"github.com/Template7/backend/internal/config"
+	"github.com/Template7/backend/internal/dashboard"
 	"github.com/Template7/backend/internal/db"
 	"github.com/Template7/backend/internal/route/handler"
-	"github.com/Template7/backend/internal/route/middleWare"
+	"github.com/Template7/backend/internal/route/middleware"
 	"github.com/Template7/backend/internal/user"
 	"github.com/Template7/backend/internal/wallet"
 )
@@ -28,17 +30,37 @@ func InitializeApp() *App {
 	configConfig := config.New()
 	logger := internal.ProvideLogger(configConfig)
 	gormDB := internal.ProvideSqlCore(configConfig, logger)
-	client := internal.ProvideNoSqlCore(configConfig, logger)
-	dbClient := db.New(gormDB, client, logger)
+	client := db.New(gormDB, logger)
 	redisClient := internal.ProvideCacheCore(configConfig, logger)
 	cacheInterface := cache.New(redisClient, logger)
-	authAuth := auth.New(dbClient, gormDB, cacheInterface, logger, configConfig)
-	authController := handler.NewAuthController(authAuth, logger)
-	service := user.New(authAuth, dbClient, logger)
-	userController := handler.NewUserController(service, authAuth, logger)
-	walletService := wallet.New(dbClient, logger)
-	walletController := handler.NewWalletController(walletService, logger)
-	controller := middleware.New(service, authAuth, logger)
-	app := NewApp(authController, userController, walletController, controller, configConfig, logger)
+	watcher := internal.ProvidePolicyWatcher(redisClient, logger)
+	authAuth := auth.New(client, gormDB, cacheInterface, watcher, logger, configConfig)
+	authController := handler.NewAuthController(authAuth)
+	service := user.New(authAuth, client, cacheInterface, logger)
+	userController := handler.NewUserController(service)
+	generator := internal.ProvideIdGenerator(configConfig, redisClient, logger)
+	walletService := wallet.New(client, generator, logger)
+	walletController := handler.NewWalletController(walletService)
+	healthController := handler.NewHealthController(client, cacheInterface)
+	auditService := audit.New(client)
+	auditController := handler.NewAuditController(auditService)
+	dashboardService := dashboard.New(client)
+	dashboardController := handler.NewDashboardController(dashboardService)
+	controller := middleware.New(service, authAuth, cacheInterface, configConfig, logger)
+	app := NewApp(authController, userController, walletController, healthController, auditController, dashboardController, controller, authAuth, client, generator, gormDB, redisClient, watcher, configConfig, logger)
 	return app
+}
+
+func InitializeCli() *Cli {
+	configConfig := config.New()
+	logger := internal.ProvideLogger(configConfig)
+	gormDB := internal.ProvideSqlCore(configConfig, logger)
+	client := db.New(gormDB, logger)
+	redisClient := internal.ProvideCacheCore(configConfig, logger)
+	cacheInterface := cache.New(redisClient, logger)
+	watcher := internal.ProvidePolicyWatcher(redisClient, logger)
+	authAuth := auth.New(client, gormDB, cacheInterface, watcher, logger, configConfig)
+	service := user.New(authAuth, client, cacheInterface, logger)
+	cli := NewCli(service, gormDB, redisClient, watcher, logger)
+	return cli
 }

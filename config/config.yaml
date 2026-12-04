@@ -1,31 +1,53 @@
-env: dev
+# Defaults are production-safe; for local development set T7_ENV=dev (serves
+# Swagger) and T7_LOG_LEVEL=debug.
+env: prod
 
-logger:
-  level: debug
+log:
+  level: info
+  format: json
 
 service:
   port: 8080
+  metricsPort: 9090 # /metrics, keep this port internal
+  # proxies / load balancers whose X-Forwarded-For is trusted (IPs or CIDRs);
+  # empty = use the connection address. Set this behind a load balancer, or every
+  # request looks like it comes from the balancer and shares one login limit.
+  trustedProxies: []
+  # snowflake node id (0-1023), unique per running instance; -1 = lease a free
+  # one from Redis at startup (safe for any number of replicas)
+  nodeId: -1
+  maxBodyBytes: 1048576
 
 db:
-  sql:
-    db: template7
+  postgres:
     host: 127.0.0.1
-    port: 33306
-    username: admin
-    password: password
-    connection:
-      min: 4
-      max: 8
-  nosql:
-    db: template7
-    host: 127.0.0.1
-    port: 37017
-    username:
-    password:
+    port: 5432
+    user: template7
+    password: "" # set via T7_DB_POSTGRES_PASSWORD
+    name: template7
+    sslMode: disable
+    maxConns: 16
+    minConns: 4
+    migrateOnStart: true
 
 cache:
-  host: "localhost:36379"
-  password:
+  host: "localhost:6379"
+  password: "" # set via T7_CACHE_PASSWORD
 
 auth:
   rbacModelPath: "./config/rbac_model.conf"
+  jwtSecret: "" # set via T7_AUTH_JWTSECRET (min 32 chars)
+  jwtPreviousSecrets: [] # verify-only, for rotation; T7_AUTH_JWTPREVIOUSSECRETS=a,b
+  accessTokenTtlMinutes: 10
+  refreshTokenTtlHours: 168 # sliding: each refresh extends the session...
+  maxSessionDays: 30 # ...but never past this long after login
+  login:
+    maxFailuresPerUser: 5
+    maxFailuresPerIp: 20
+    windowMinutes: 15
+
+# requests per minute
+rateLimit:
+  moneyPerUser: 60
+  refreshPerIp: 60
+  accountPerUser: 20

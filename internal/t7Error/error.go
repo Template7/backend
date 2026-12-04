@@ -7,18 +7,21 @@ import (
 )
 
 type Code int
-type Type int
 
 type Error struct {
 	Code    Code   `json:"code" example:"1024"`
 	Message string `json:"message" example:"token unauthorized"`
 	Detail  string `json:"detail" example:"empty token"`
-	Type    Type   `json:"type" example:"32"`
 	status  int
 }
 
+// Error includes the detail, so logs show the underlying cause. The detail is
+// never sent to clients (see response.Error).
 func (e Error) Error() string {
-	return fmt.Sprintf("error code: %d, message: %s", e.Code, e.Message)
+	if e.Detail == "" {
+		return fmt.Sprintf("error code: %d, message: %s", e.Code, e.Message)
+	}
+	return fmt.Sprintf("error code: %d, message: %s, detail: %s", e.Code, e.Message, e.Detail)
 }
 
 func (e Error) WithDetail(d string) *Error {
@@ -26,23 +29,12 @@ func (e Error) WithDetail(d string) *Error {
 	return &e
 }
 
+// GetStatus returns the HTTP status; an error without one is a server error.
 func (e Error) GetStatus() int {
 	if e.status == 0 {
-		return http.StatusBadRequest
-	} else {
-		return e.status
+		return http.StatusInternalServerError
 	}
-}
-
-func (e Error) WithStatus(s int) *Error {
-	e.status = s
-	return &e
-}
-
-func (e Error) WithDetailAndStatus(d string, s int) *Error {
-	e.Detail = d
-	e.status = s
-	return &e
+	return e.status
 }
 
 func ToT7Error(err error) (*Error, bool) {

@@ -1,26 +1,28 @@
-FROM golang:alpine AS builder
+# keep the Go version in sync with .github/workflows/test.yaml
+FROM golang:1.27.4-alpine AS builder
 ARG PROJECT=backend
-ARG COMMIT_HASH
-
-RUN echo "commit hash: $COMMIT_HASH"
+ARG COMMIT_HASH=unknown
 
 WORKDIR /$PROJECT
-COPY . .
+COPY go.mod go.sum ./
 RUN go mod download
+COPY . .
 
-# install swag cli then build swagger document
-RUN go install github.com/swaggo/swag/cmd/swag@latest
-RUN go install github.com/google/wire/cmd/wire@latest
-RUN swag init -g ./cmd/main.go
-RUN wire gen ./cmd
+# docs/ and cmd/wire_gen.go are committed and checked by CI, so nothing is generated here
+RUN CGO_ENABLED=0 go build -ldflags="-X 'github.com/Template7/backend/internal.CommitHash=$COMMIT_HASH'" -o /out/backend ./cmd
 
-RUN go build -ldflags="-X 'github.com/Template7/backend/internal.CommitHash=$COMMIT_HASH'" -o $PROJECT ./cmd
+FROM alpine:3.22
 
-FROM alpine
+# fixed numeric ids, so Kubernetes can verify runAsNonRoot
+RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
+WORKDIR /backend
 
-ENV PROJECT=backend
+COPY --from=builder /out/backend ./backend
+# config.yaml and rbac_model.conf are read from ./config at startup. Secrets are
+# not in the file: pass T7_AUTH_JWTSECRET, T7_DB_POSTGRES_PASSWORD,
+# T7_CACHE_PASSWORD as env vars. Mount over /backend/config to replace the defaults.
+COPY config ./config
 
-WORKDIR /$PROJECT
-COPY --from=builder /$PROJECT/$PROJECT ./
-
-CMD ["sh", "-c", "./$PROJECT"]
+USER 10001:10001
+EXPOSE 8080 9090
+ENTRYPOINT ["./backend"]

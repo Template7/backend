@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -32,29 +32,20 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build and push (amd64 + arm64)
         id: docker_build
         uses: docker/build-push-action@v5
         with:
           file: build/Dockerfile
           push: true
-          tags: allensyk/template7-backend:${{ env.COMMIT_HASH }}
+          platforms: linux/amd64,linux/arm64
+          # the release's version (e.g. v2.0.0), the commit, and latest
+          tags: |
+            allensyk/template7-backend:${{ github.event.release.tag_name }}
+            allensyk/template7-backend:${{ env.COMMIT_HASH }}
+            allensyk/template7-backend:latest
           build-args: |
             COMMIT_HASH=${{ env.COMMIT_HASH }}
 
-      - name: Image digest
-        run: echo ${{ steps.docker_build.outputs.digest }}
-
-      # for arm
-      - name: Build and push arm64
-        id: docker_build_arm64
-        uses: docker/build-push-action@v5
-        with:
-          file: build/Dockerfile
-          push: true
-          platforms: linux/arm64
-          tags: allensyk/template7-backend:arm64
-          build-args: |
-            COMMIT_HASH=${{ env.COMMIT_HASH }}
       - name: Image digest
         run: echo ${{ steps.docker_build.outputs.digest }}

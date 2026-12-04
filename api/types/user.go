@@ -18,19 +18,21 @@ type HttpUserInfoRespData struct {
 	Email    string `json:"email" example:"example@email.com"`
 }
 
+// HttpCreateUserReq creates a user with the user role; the one admin account
+// is made with the create-admin command.
 type HttpCreateUserReq struct {
-	Username string `json:"username" binding:"required" example:"username"`
-	Password string `json:"password" binding:"required" example:"password"`
-	Role     string `json:"role" binding:"oneof=admin operator user" example:"user"`
-	Nickname string `json:"nickname" example:"nickname"`
-	Email    string `json:"email" example:"example@email.com"`
+	Username string `json:"username" binding:"required,min=3,max=64" example:"username"`
+	// 8 to 72 bytes (bcrypt's limit; checked again in the service)
+	Password string `json:"password" binding:"required,min=8,max=72" example:"password"`
+	Nickname string `json:"nickname" binding:"max=64" example:"nickname"`
+	Email    string `json:"email" binding:"omitempty,email,max=128" example:"example@email.com"`
 }
 
 func (h HttpCreateUserReq) ToProto() *userV1.CreateUserRequest {
 	return &userV1.CreateUserRequest{
 		Username: h.Username,
 		Password: h.Password,
-		Role:     authV1.Role(authV1.Role_value[h.Role]),
+		Role:     authV1.Role_user,
 		Nickname: h.Nickname,
 		Email:    h.Email,
 	}
@@ -42,12 +44,14 @@ type HttpCreateUserResp struct {
 }
 
 type HttpCreateUserRespData struct {
-	UserId         string `json:"userId" example:"f47ac10b-58cc-0372-8567-0e02b2c3d479"`
+	UserId string `json:"userId" example:"f47ac10b-58cc-0372-8567-0e02b2c3d479"`
+	// ActivationCode is empty if it couldn't be stored; get one from
+	// POST /admin/v1/users/{userId}/activation-code
 	ActivationCode string `json:"activationCode" example:"0b25b3a8-2e85-452b-8d54-527f7e68a875"`
 }
 
 type HttpUpdateUserInfoReq struct {
-	Nickname string `json:"nickname" binding:"required" example:"nickname"`
+	Nickname string `json:"nickname" binding:"required,max=64" example:"nickname"`
 }
 
 type HttpGetUserWalletsResp struct {
@@ -66,7 +70,7 @@ type HttpGetUserWalletsRespDataBalance struct {
 }
 
 type HttpActivateUserReq struct {
-	ActivationCode string `json:"activationCode"`
+	ActivationCode string `json:"activationCode" binding:"required,max=64"`
 }
 
 type HttpActivateUserResp struct {
@@ -76,4 +80,54 @@ type HttpActivateUserResp struct {
 
 type HttpActivateUserRespData struct {
 	Success bool `json:"success"`
+}
+
+type HttpReissueActivationCodeResp struct {
+	HttpRespBase
+	Data HttpReissueActivationCodeRespData `json:"data"`
+}
+
+type HttpReissueActivationCodeRespData struct {
+	ActivationCode string `json:"activationCode" example:"0b25b3a8-2e85-452b-8d54-527f7e68a875"`
+}
+
+type HttpChangePasswordReq struct {
+	CurrentPassword string `json:"currentPassword" binding:"required,max=72" example:"old-password"`
+	// 8 to 72 bytes
+	NewPassword string `json:"newPassword" binding:"required,min=8,max=72" example:"new-password"`
+}
+
+type HttpLogoutAllResp struct {
+	HttpRespBase
+	Data HttpLogoutAllRespData `json:"data"`
+}
+
+type HttpLogoutAllRespData struct {
+	EndedSessions int `json:"endedSessions" example:"3"`
+}
+
+type HttpSetUserStatusReq struct {
+	Status string `json:"status" binding:"required,oneof=blocked initialized activated" example:"blocked"`
+}
+
+type HttpListUsersQuery struct {
+	Cursor string `form:"cursor" binding:"max=36"`
+	Limit  int    `form:"limit" binding:"omitempty,min=1,max=200"`
+}
+
+type HttpListUsersResp struct {
+	HttpRespBase
+	Data []HttpAdminUser `json:"data"`
+	// NextCursor fetches the next page (?cursor=); empty on the last page.
+	NextCursor string `json:"nextCursor" example:"f47ac10b-58cc-0372-8567-0e02b2c3d479"`
+}
+
+type HttpAdminUser struct {
+	UserId    string `json:"userId" example:"f47ac10b-58cc-0372-8567-0e02b2c3d479"`
+	Username  string `json:"username" example:"alice"`
+	Role      string `json:"role" example:"user"` // admin, user or none
+	Status    string `json:"status" example:"activated"`
+	Nickname  string `json:"nickname" example:"Ali"`
+	Email     string `json:"email" example:"alice@example.com"`
+	CreatedAt int64  `json:"createdAt" example:"1764682120000"` // unix ms
 }
