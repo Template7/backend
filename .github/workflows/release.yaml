@@ -39,7 +39,11 @@ jobs:
           file: build/Dockerfile
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: allensyk/template7-backend:${{ env.COMMIT_HASH }}
+          # the release's version (e.g. v2.0.0), the commit, and latest
+          tags: |
+            allensyk/template7-backend:${{ github.event.release.tag_name }}
+            allensyk/template7-backend:${{ env.COMMIT_HASH }}
+            allensyk/template7-backend:latest
           build-args: |
             COMMIT_HASH=${{ env.COMMIT_HASH }}
 
