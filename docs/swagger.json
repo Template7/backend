@@ -1,14 +1,14 @@
 {
     "swagger": "2.0",
     "info": {
-        "description": "API Documentation",
-        "title": "Backend API",
+        "description": "Multi-currency wallet API. Behaviour notes: docs/API.md.",
+        "title": "Template7 Backend API",
         "contact": {},
         "license": {
-            "name": "Apache 2.0",
-            "url": "http://www.apache.org/licenses/LICENSE-2.0.html"
+            "name": "MIT",
+            "url": "https://github.com/Template7/backend/blob/main/LICENSE"
         },
-        "version": "1.0"
+        "version": "2.0"
     },
     "paths": {
         "/": {

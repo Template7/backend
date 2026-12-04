@@ -2,29 +2,77 @@
   <img align="left" src="resource/readme/logo.png">
 </p>
 
-# Template7-Backend
+# Template7 Backend
 
-[![Licence](https://img.shields.io/github/license/Ileriayo/markdown-badges?style=for-the-badge)](./resource/readme/LICENSE)
+[![Release](https://img.shields.io/github/v/release/Template7/backend?style=for-the-badge)](https://github.com/Template7/backend/releases)
+[![Docker image](https://img.shields.io/docker/v/allensyk/template7-backend?sort=semver&style=for-the-badge&label=docker)](https://hub.docker.com/r/allensyk/template7-backend)
+[![License](https://img.shields.io/github/license/Template7/backend?style=for-the-badge)](./LICENSE)
 
-Template of REST API server write by go.
+A multi-currency wallet API in Go: users hold wallets in USD, NTD, JPY and CNY and transfer
+money between them; an admin brings money in and out by approving deposit and withdrawal
+requests, manages users, and watches a dashboard and an audit log.
 
-[API Document](./resource/api-documentation.pdf)
+Built on Gin, PostgreSQL and Redis, with JWT sessions (refresh-token rotation and reuse
+detection), RBAC, rate limits, idempotent money operations, an audit trail, Prometheus
+metrics and structured logs.
+
+<br clear="left">
+
+| Repo | What |
+|:-----|:-----|
+| **backend** (this repo) | The API |
+| [frontend](https://github.com/Template7/frontend) | User and admin web apps (React) |
+| [deployment](https://github.com/Template7/deployment) | Helm charts for Kubernetes, and logging with Loki and Grafana |
+| [protobuf](https://github.com/Template7/protobuf), [common](https://github.com/Template7/common) | Shared types and helpers |
+
+**Contents:** [Quick start](#quick-start) · [API](#api) · [Architecture](#architecture) ·
+[Configuration](#configuration) · [The admin account](#the-admin-account) · [Operations](#operations) · [Development](#development) ·
+[Releases](#releases)
+
+## Quick start
+
+With Docker, run the API with PostgreSQL and Redis, then create the admin:
+
+```
+$ export T7_AUTH_JWTSECRET=$(openssl rand -hex 32)
+$ docker compose -f build/docker-compose.yaml up -d --build
+$ docker compose -f build/docker-compose.yaml run --rm backend create-admin --username admin
+```
+
+The API is on http://localhost:8080, with Swagger UI at http://localhost:8080/swagger/index.html.
+Sign in with `POST /api/v1/login/native`. To run the published image instead of building
+it, drop `--build` and set `IMAGE_TAG` (e.g. `IMAGE_TAG=v2.0.0`).
+
+## API
+
+- **[API guide](./docs/API.md)**: sign-in and sessions, money rules, deposit and withdrawal
+  requests, admin routes, limits and every error code.
+- **Swagger**: [`docs/swagger.yaml`](./docs/swagger.yaml), served as Swagger UI at
+  `/swagger/index.html` when `env: dev`.
+
+In short: users sign in for a 10-minute access token and a rotating refresh token, see their
+wallets and history under `/api/v1/me`, and transfer at once with `POST /api/v1/transfer`.
+Money enters or leaves only through the admin, who approves requests under `/admin/v1`.
 
 ## Architecture
 
-Three layer architecture design: handler -> service -> repo
+Three layers: handler -> service -> repo.
 
-<p >
+<p>
   <img src="resource/readme/architecture.png">
 </p>
 
-| Block            | Layer | Package                       | Function                                                              |
-|:-----------------|:------|:------------------------------|:----------------------------------------------------------------------|
-| Route            | 0     | `cmd/app.go`                  | Registered API endpoints.                                             |
-| Middleware       | 0     | `internal/route/middleware`   | Request id, panic recovery, token check, RBAC permission, account status. |
-| Handler          | 1     | `internal/route/handler`      | Parse URI and body, call one service, write the response (`internal/route/response`). |
-| Service          | 2     | `internal/{auth,user,wallet}` | Business rules: credentials and roles, accounts, money (ownership, balances, history). |
-| Repo             | 3     | `internal/db`, `internal/cache` | Storage only (PostgreSQL via gorm, Redis); `db.Transaction` for multi-step writes. Schema in `internal/db/migrations`. |
+| Block      | Layer | Package | Function |
+|:-----------|:------|:--------|:---------|
+| Route      | 0 | `cmd/app.go` | Registers the API endpoints. |
+| Middleware | 0 | `internal/route/middleware` | Request id, panic recovery, token check, RBAC permission, account status, rate limits. |
+| Handler    | 1 | `internal/route/handler` | Parses the URI and body, calls one service, writes the response (`internal/route/response`). |
+| Service    | 2 | `internal/{auth,user,wallet,audit,dashboard}` | Business rules: credentials and sessions, accounts, money (ownership, balances, history, requests), the audit log, the dashboard. |
+| Repo       | 3 | `internal/db`, `internal/cache` | Storage only (PostgreSQL via gorm, Redis); `db.Transaction` for multi-step writes. Schema in `internal/db/migrations`. |
+
+Supporting packages: `internal/currency` (supported currencies and their precision),
+`internal/idgen` (snowflake ids, with node ids leased from Redis), `internal/t7Error` (error
+codes).
 
 Errors are `t7Error` values carrying their HTTP status; handlers pass them to `response.Error`,
 which writes the JSON error and logs it once.
@@ -72,24 +120,19 @@ replica sees new users' roles without a restart.
 The `user` policies are generated from the route table at startup (`cmd/app.go`), so a new
 route under `/api/v1` needs no policy change.
 
-## API notes
+## The admin account
 
-| Topic | Behaviour |
-|:------|:----------|
-| Tokens | Login returns an `accessToken` (JWT, 10 min, with `jti`, session `sid`, `iss`, `aud`, `kid`) and a `refreshToken`. Send `Authorization: Bearer <accessToken>`; the `Bearer` scheme is required. `POST /api/v1/login/refresh` with the refresh token returns a new pair. A retry with the same refresh token within 30 s (lost response, two tabs) gets the same new pair; presenting an older one ends the session. Sessions expire after 7 days without a refresh, and 30 days after login however often they are refreshed; `refreshExpiresIn` tells how long the session has left (`auth.accessTokenTtlMinutes`, `auth.refreshTokenTtlHours`, `auth.maxSessionDays`). |
-| Revocation | `POST /api/v1/logout` ends the session; `POST /api/v1/logout/all` ends all of the caller's sessions; a password change ends all other sessions. Money, account-change and admin routes check the session in Redis on every call, so they refuse the token at once. Other routes only verify the access token, which keeps working until it expires (at most 10 min). Role and account status are always read live, so blocked or deleted users are stopped at once everywhere. |
-| Request id | Every response carries `X-Request-Id`, also returned as `requestId` in the body. |
-| Amounts | Decimal, as a JSON number or string (`12.5`, `"12.50"`). Up to 2 decimal places for usd/ntd/cny, none for jpy; max 100,000,000,000 per operation. A balance can't pass 999,999,999,999.9999: a deposit or transfer that would is refused (400, code 1063). Supported currencies live in `internal/currency`. |
-| Idempotency | The admin's direct deposit and transfers accept an optional `Idempotency-Key` header (max 64 chars). A repeat with the same key succeeds without moving money again; reusing a key for a different request returns 422. Keys are kept 24h. |
-| History | `GET .../history` returns pages oldest first: `?limit=` (1-200, default 50) and `?cursor=` (the `nextCursor` of the previous page; empty on the last page). |
-| Money | Users transfer between wallets at once; the receiver's account must be activated (blocked or not yet activated: 409, code 1064). Money only enters or leaves through the admin: users request a deposit or a withdrawal and the admin approves it (below). The admin can also deposit directly into any wallet: `POST /admin/v1/wallets/{walletId}/deposit`. |
-| Deposit and withdraw requests | Both kinds work the same way; replace `{kind}` with `deposit` or `withdraw`. `POST /api/v1/wallets/{walletId}/{kind}-requests` (`currency`, `amount`, `note`) on one of your wallets creates a `pending` request; nothing moves yet. A withdrawal over the current balance is refused at once (400, code 1047). At most 10 of each kind can wait at once (409, code 1065). `GET /api/v1/me/{kind}-requests` lists yours, newest first (`?status=`, `?cursor=`, `?limit=`); `POST /api/v1/me/{kind}-requests/{id}/cancel` withdraws a pending one. The admin lists them with `GET /admin/v1/{kind}-requests?status=pending` (also `?userId=`), then `POST .../{id}/approve` (the money moves now, with a wallet history entry, `historyId` on the request, and a `wallet.deposit` / `wallet.withdraw` audit entry naming the request) or `POST .../{id}/reject` with an optional `reason` shown to the user. The balance is checked again at approval: if the user spent the money meanwhile (or a deposit would pass the balance limit) the approval is refused and the request stays pending. A request changes once: approving, rejecting or cancelling it again is 409 (code 1067); an unknown id, someone else's, or one of the other kind is 404 (code 1066). Deleting a user cancels their pending requests. |
-| Me | Everything about the caller's own account is under `/api/v1/me`: `GET /api/v1/me` (profile), `PUT /api/v1/me` (`nickname`), `PUT /api/v1/me/password` (current + new password), `GET /api/v1/me/wallets`, `GET /api/v1/me/deposit-requests`. A single wallet is `/api/v1/wallets/{walletId}` (yours only: someone else's is not found). Swagger groups the routes as Auth, User (`/api/v1`) and Admin (`/admin/v1`). |
-| Admin | `GET /admin/v1/users` (paged), `PUT /admin/v1/users/{userId}/status` (blocking also ends the user's sessions), `POST /admin/v1/users/{userId}/activation-code` (new code for a not yet activated account). Status changes apply on the user's next request. `DELETE /admin/v1/users/{userId}` is refused while the user's wallets hold money (409, code 1060). The admin can't block or delete their own account (400, code 1061). Ids are UUIDs (v7, so the user list is in creation order); a malformed id is simply not found. |
-| Audit log | `GET /admin/v1/audit-log` lists admin actions newest first: who (`actorId`) did what (`action`: `user.create`, `user.delete`, `user.status`, `user.activate`, `user.activationCode`, `wallet.deposit`, `wallet.withdraw`, `deposit.reject`, `withdraw.reject`) to whom (`targetId`: a user, or a wallet for the money actions), with the parameters in `detail` (never passwords or codes). Filter with `?actorId=` / `?targetId=`; page with `?limit=` (1-200, default 50) and `?cursor=`. Entries are written in the same transaction as the change, and kept after users are deleted. |
-| Dashboard | Admin only. `GET /admin/v1/dashboard/summary`: users by status (admins not counted), money held per currency (`count`: wallets holding some), pending deposit and withdraw requests per currency, and today's activity. `GET /admin/v1/dashboard/activity?days=7` (1-90): new users and deposits, withdrawals and transfers (count and amount per currency) for each UTC day, oldest first, today last; days without activity are included. |
-| Limits | Request bodies over 1 MiB get 413; rate limits answer 429 with `Retry-After`. Unknown routes get the JSON error envelope (404, code 1059). |
-| Errors | Numeric codes are stable API (`internal/t7Error/code.go`). New: 1051 receiver wallet not found, 1052 idempotency key reused, 1053 not ready, 1054 invalid refresh token, 1055 session ended, 1056 wrong current password, 1057 too many requests, 1058 body too large, 1059 no such endpoint, 1060 wallets not empty, 1061 own account, 1063 balance limit, 1064 receiver not activated, 1065 too many pending requests, 1066 request not found, 1067 request already reviewed. |
+There is one admin, created once per environment with the same binary and config as the server
+(it connects to PostgreSQL and Redis, and applies pending migrations if `migrateOnStart`):
+
+```
+$ backend create-admin --username <name>                     # prompts for the password twice
+$ printf '%s\n' "$PW" | backend create-admin --username <name>  # scripts: first line of stdin
+$ docker compose -f build/docker-compose.yaml run --rm -T backend create-admin --username <name> < pw.txt
+```
+
+The account is activated at once. The command refuses if an admin already exists, so it never
+overwrites the password; change it later with `PUT /api/v1/me/password`.
 
 ## Operations
 
@@ -114,10 +157,10 @@ has them before deploying. Add a change as a new numbered file; never edit an ap
 
 ## Requirements
 
-- Go 1.27.4 or newer (see `GO_VERSION` in `.github/workflows/test.yaml`)
+- Go 1.26 or newer (`go.mod`; CI uses the `GO_VERSION` in `.github/workflows/test.yaml`)
 - PostgreSQL 18 and Redis 7 (addresses in `config/config.yaml`; `build/docker-compose.yaml` runs both)
 
-## Run
+## Run from source
 
 ```
 $ export T7_AUTH_JWTSECRET=$(openssl rand -hex 32)
@@ -143,27 +186,19 @@ Tool versions are pinned in the `Makefile`; nothing needs to be installed beside
 CI (`.github/workflows/test.yaml`) runs build, vet, tests, the generated-code check, lint and
 govulncheck on every pull request and on pushes to `main` and `develop`.
 
-## Docker
+## Releases
 
-```
-$ make image
-$ T7_AUTH_JWTSECRET=$(openssl rand -hex 32) docker compose -f build/docker-compose.yaml up   # backend + PostgreSQL + Redis
-$ docker push allensyk/template7-backend:latest
-```
+Publishing a GitHub release (from `main`) runs `.github/workflows/release.yaml`, which builds
+the image for linux/amd64 and linux/arm64 and pushes it to Docker Hub as
+`allensyk/template7-backend:<release tag>`, `:<commit>` and `:latest`. Changes reach `main`
+through a pull request from `develop`. See the [releases](https://github.com/Template7/backend/releases)
+for what changed in each version.
 
-### The admin account
-
-There is one admin, created once per environment with the same binary and config as the server
-(it connects to PostgreSQL and Redis, and applies pending migrations if `migrateOnStart`):
-
-```
-$ backend create-admin --username <name>                     # prompts for the password twice
-$ printf '%s\n' "$PW" | backend create-admin --username <name>  # scripts: first line of stdin
-$ docker compose -f build/docker-compose.yaml run --rm -T backend create-admin --username <name> < pw.txt
-```
-
-The account is activated at once. The command refuses if an admin already exists, so it never
-overwrites the password; change it later with `PUT /api/v1/me/password`.
+To build an image locally instead: `make image` (tags it `allensyk/template7-backend:latest`).
 
 The image runs as a non-root user and includes `config/`. Mount over `/backend/config` to
 replace it; pass secrets as env vars.
+
+## License
+
+[MIT](./LICENSE)
