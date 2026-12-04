@@ -763,12 +763,12 @@ definitions:
     type: object
 info:
   contact: {}
-  description: API Documentation
+  description: 'Multi-currency wallet API. Behaviour notes: docs/API.md.'
   license:
-    name: Apache 2.0
-    url: http://www.apache.org/licenses/LICENSE-2.0.html
-  title: Backend API
-  version: "1.0"
+    name: MIT
+    url: https://github.com/Template7/backend/blob/main/LICENSE
+  title: Template7 Backend API
+  version: "2.0"
 paths:
   /:
     get:

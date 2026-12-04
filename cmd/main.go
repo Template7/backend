@@ -24,12 +24,12 @@ const (
 	shutdownTimeout   = 30 * time.Second
 )
 
-// @title Backend API
-// @version 1.0
-// @description API Documentation
+// @title Template7 Backend API
+// @version 2.0
+// @description Multi-currency wallet API. Behaviour notes: docs/API.md.
 
-// @license.name Apache 2.0
-// @license.url http://www.apache.org/licenses/LICENSE-2.0.html
+// @license.name MIT
+// @license.url https://github.com/Template7/backend/blob/main/LICENSE
 
 // @securityDefinitions.apikey BearerAuth
 // @in header
