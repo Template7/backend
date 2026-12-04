@@ -28,6 +28,34 @@ type HistoryPage struct {
 }
 
 func (s *service) GetBalanceHistory(ctx context.Context, userId string, walletId string, q HistoryQuery) (HistoryPage, error) {
+	f, err := historyFilter(q)
+	if err != nil {
+		return HistoryPage{}, err
+	}
+	if err := s.checkOwner(ctx, userId, walletId); err != nil {
+		return HistoryPage{}, err
+	}
+	return s.history(ctx, walletId, f)
+}
+
+func (s *service) GetAnyBalanceHistory(ctx context.Context, walletId string, q HistoryQuery) (HistoryPage, error) {
+	f, err := historyFilter(q)
+	if err != nil {
+		return HistoryPage{}, err
+	}
+	if !db.IsId(walletId) {
+		return HistoryPage{}, t7Error.WalletNotFound
+	}
+	if _, err := s.db.GetWallet(ctx, walletId); db.IsNotFound(err) {
+		return HistoryPage{}, t7Error.WalletNotFound
+	} else if err != nil {
+		return HistoryPage{}, dbError(err)
+	}
+	return s.history(ctx, walletId, f)
+}
+
+// historyFilter checks q and fills in the defaults.
+func historyFilter(q HistoryQuery) (db.HistoryFilter, error) {
 	f := db.HistoryFilter{Limit: q.Limit}
 	switch {
 	case f.Limit <= 0:
@@ -38,18 +66,18 @@ func (s *service) GetBalanceHistory(ctx context.Context, userId string, walletId
 	if q.Cursor != "" {
 		after, err := strconv.ParseInt(q.Cursor, 10, 64)
 		if err != nil || after < 0 {
-			return HistoryPage{}, t7Error.InvalidBody.WithDetail("invalid cursor")
+			return f, t7Error.InvalidBody.WithDetail("invalid cursor")
 		}
 		f.AfterId = after
 	}
 	if q.Currency != nil {
 		f.Currency = q.Currency.String()
 	}
+	return f, nil
+}
 
-	if err := s.checkOwner(ctx, userId, walletId); err != nil {
-		return HistoryPage{}, err
-	}
-
+// history fetches one page; the caller has checked f and access to the wallet.
+func (s *service) history(ctx context.Context, walletId string, f db.HistoryFilter) (HistoryPage, error) {
 	// one extra row tells whether there is a next page
 	limit := f.Limit
 	f.Limit++

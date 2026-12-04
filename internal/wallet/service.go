@@ -69,6 +69,9 @@ type Service interface {
 
 	// GetBalanceHistory returns one page of the wallet's history, oldest first.
 	GetBalanceHistory(ctx context.Context, userId string, walletId string, q HistoryQuery) (HistoryPage, error)
+	// GetAnyBalanceHistory is GetBalanceHistory for any wallet. Only admins may
+	// call it (the route is under /admin); the wallet's owner is not checked.
+	GetAnyBalanceHistory(ctx context.Context, walletId string, q HistoryQuery) (HistoryPage, error)
 }
 
 type service struct {
