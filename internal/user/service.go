@@ -24,8 +24,8 @@ type Service interface {
 	// wallet (the create-admin command). It returns ErrAdminExists if there is
 	// already an admin.
 	CreateAdmin(ctx context.Context, username, password string) (userId string, err error)
-	// CreateUser creates an initialized account with the user role (req.Role is
-	// ignored: the only admin is made by CreateAdmin) and a default wallet, and returns
+	// CreateUser creates an initialized account with the user role (the request
+	// has no role: the only admin is made by CreateAdmin) and a default wallet, and returns
 	// its id and a one-time activation code. The code is empty if it couldn't be
 	// stored; issue one with ReissueActivationCode.
 	CreateUser(ctx context.Context, actorId string, req *userV1.CreateUserRequest) (userId string, activationCode string, err error)

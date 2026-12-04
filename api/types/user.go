@@ -1,7 +1,6 @@
 package types
 
 import (
-	authV1 "github.com/Template7/protobuf/gen/proto/template7/auth"
 	userV1 "github.com/Template7/protobuf/gen/proto/template7/user"
 )
 
@@ -32,7 +31,6 @@ func (h HttpCreateUserReq) ToProto() *userV1.CreateUserRequest {
 	return &userV1.CreateUserRequest{
 		Username: h.Username,
 		Password: h.Password,
-		Role:     authV1.Role_user,
 		Nickname: h.Nickname,
 		Email:    h.Email,
 	}

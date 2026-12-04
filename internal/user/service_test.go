@@ -93,7 +93,7 @@ func setup(t *testing.T) fixture {
 const operator = "0190a000-0000-7000-8000-0000000ad818"
 
 func newUserReq(name string) *userV1.CreateUserRequest {
-	return &userV1.CreateUserRequest{Username: name, Password: "pass-" + name, Role: authV1.Role_user, Nickname: name}
+	return &userV1.CreateUserRequest{Username: name, Password: "pass-" + name, Nickname: name}
 }
 
 func wantCode(t *testing.T, err error, want *t7Error.Error) {
@@ -420,9 +420,7 @@ func TestCreateAdmin_OnlyOnce(t *testing.T) {
 
 func TestCreateUser_IsAlwaysUserRole(t *testing.T) {
 	f := setup(t)
-	req := newUserReq("alice")
-	req.Role = authV1.Role_admin
-	userId, _, err := f.svc.CreateUser(ctx, operator, req)
+	userId, _, err := f.svc.CreateUser(ctx, operator, newUserReq("alice"))
 	if err != nil {
 		t.Fatal(err)
 	}
