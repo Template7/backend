@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/Template7/common v1.2.0
-	github.com/Template7/protobuf v0.2.0
+	github.com/Template7/protobuf v0.3.0
 	github.com/alicebob/miniredis/v2 v2.38.0
 	github.com/bwmarrin/snowflake v0.3.0
 	github.com/casbin/casbin/v3 v3.8.1

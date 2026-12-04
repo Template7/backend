@@ -76,8 +76,8 @@ github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERo
 github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
 github.com/Template7/common v1.2.0 h1:Zkeefzn2vncETHORa09P8U3OTmXrUsvsRJrKHIKxkn8=
 github.com/Template7/common v1.2.0/go.mod h1:yT4oVQ0Q1jpgo5pvF6qadE+M5zPucV9XEU/r0r4YCmk=
-github.com/Template7/protobuf v0.2.0 h1:bOL4/qUY2XDyb2HYDO4fuoBaCiCpREF84M6nGwlv9aQ=
-github.com/Template7/protobuf v0.2.0/go.mod h1:KTY+7dcZmqwrAqmzKppxcYvz7kMguSTNOqPr9yX2uw4=
+github.com/Template7/protobuf v0.3.0 h1:J0fOhpdUMMGisWlUhL3sOlPWgZar+oHxd9XJn6JoKnY=
+github.com/Template7/protobuf v0.3.0/go.mod h1:KTY+7dcZmqwrAqmzKppxcYvz7kMguSTNOqPr9yX2uw4=
 github.com/alicebob/miniredis/v2 v2.38.0 h1:nZAzCR+Lj+Vxk4ZXzm2NuKq2O33RXj1XxJ2e2uP9jiw=
 github.com/alicebob/miniredis/v2 v2.38.0/go.mod h1:TcL7YfarKPGDAthEtl5NBeHZfeUQj6OXMm/+iu5cLMM=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
