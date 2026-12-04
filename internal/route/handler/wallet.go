@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"github.com/Template7/backend/api/types"
 	"github.com/Template7/backend/internal/currency"
 	"github.com/Template7/backend/internal/route/response"
@@ -138,25 +139,51 @@ func (w *WalletController) Transfer(c *gin.Context) {
 	response.JSON(c, response.Ok(c))
 }
 
-// historyPage reads the query string and fetches one page; on failure the
-// response is already written.
+// historyPage reads the query string and fetches one page of the caller's own
+// wallet; on failure the response is already written.
 func (w *WalletController) historyPage(c *gin.Context, cur *walletV1.Currency) (wallet.HistoryPage, bool) {
+	userId, ok := currentUserId(c)
+	if !ok {
+		return wallet.HistoryPage{}, false
+	}
+	return w.fetchHistory(c, cur, func(ctx context.Context, q wallet.HistoryQuery) (wallet.HistoryPage, error) {
+		return w.service.GetBalanceHistory(ctx, userId, c.Param("walletId"), q)
+	})
+}
+
+func (w *WalletController) fetchHistory(c *gin.Context, cur *walletV1.Currency,
+	fetch func(context.Context, wallet.HistoryQuery) (wallet.HistoryPage, error)) (wallet.HistoryPage, bool) {
 	var q types.HttpHistoryQuery
 	if err := c.ShouldBindQuery(&q); err != nil {
 		response.BadRequest(c, err.Error())
 		return wallet.HistoryPage{}, false
 	}
-	userId, ok := currentUserId(c)
-	if !ok {
-		return wallet.HistoryPage{}, false
-	}
-	page, err := w.service.GetBalanceHistory(c.Request.Context(), userId, c.Param("walletId"),
-		wallet.HistoryQuery{Currency: cur, Cursor: q.Cursor, Limit: q.Limit})
+	page, err := fetch(c.Request.Context(), wallet.HistoryQuery{Currency: cur, Cursor: q.Cursor, Limit: q.Limit})
 	if err != nil {
 		response.Error(c, err)
 		return wallet.HistoryPage{}, false
 	}
 	return page, true
+}
+
+func writeHistory(c *gin.Context, page wallet.HistoryPage) {
+	data := make([]types.HttpGetWalletBalanceHistoryData, len(page.Entries))
+	for i, h := range page.Entries {
+		data[i] = types.HttpGetWalletBalanceHistoryData{
+			Direction:     h.Direction.String(),
+			Currency:      h.Currency.String(),
+			Amount:        h.Amount,
+			BalanceBefore: h.BalanceBefore,
+			BalanceAfter:  h.BalanceAfter,
+			Timestamp:     h.Timestamp,
+			Note:          h.Note,
+		}
+	}
+	response.JSON(c, types.HttpGetWalletBalanceHistoryResp{
+		HttpRespBase: response.Ok(c),
+		Data:         data,
+		NextCursor:   page.NextCursor,
+	})
 }
 
 // GetWalletBalanceHistory
@@ -173,29 +200,32 @@ func (w *WalletController) historyPage(c *gin.Context, cur *walletV1.Currency) (
 // @Param limit query int false "page size, 1-200 (default 50)"
 // @Router /api/v1/wallets/{walletId}/history [get]
 func (w *WalletController) GetWalletBalanceHistory(c *gin.Context) {
-	page, ok := w.historyPage(c, nil)
-	if !ok {
-		return
+	if page, ok := w.historyPage(c, nil); ok {
+		writeHistory(c, page)
 	}
+}
 
-	data := make([]types.HttpGetWalletBalanceHistoryData, len(page.Entries))
-	for i, h := range page.Entries {
-		data[i] = types.HttpGetWalletBalanceHistoryData{
-			Direction:     h.Direction.String(),
-			Currency:      h.Currency.String(),
-			Amount:        h.Amount,
-			BalanceBefore: h.BalanceBefore,
-			BalanceAfter:  h.BalanceAfter,
-			Timestamp:     h.Timestamp,
-			Note:          h.Note,
-		}
-	}
-
-	response.JSON(c, types.HttpGetWalletBalanceHistoryResp{
-		HttpRespBase: response.Ok(c),
-		Data:         data,
-		NextCursor:   page.NextCursor,
+// AdminGetWalletBalanceHistory
+// @Summary Get any wallet's balance record
+// @Description One page of the history of any user's wallet, oldest first. Pass nextCursor as ?cursor= for the next page.
+// @Tags Admin
+// @version 1.0
+// @produce json
+// @Success 200 {object} types.HttpGetWalletBalanceHistoryResp "Response"
+// @failure 400 {object} types.HttpRespError
+// @failure 404 {object} types.HttpRespError "wallet not found"
+// @Security BearerAuth
+// @Param walletId path string true "Wallet ID"
+// @Param cursor query string false "nextCursor of the previous page"
+// @Param limit query int false "page size, 1-200 (default 50)"
+// @Router /admin/v1/wallets/{walletId}/history [get]
+func (w *WalletController) AdminGetWalletBalanceHistory(c *gin.Context) {
+	page, ok := w.fetchHistory(c, nil, func(ctx context.Context, q wallet.HistoryQuery) (wallet.HistoryPage, error) {
+		return w.service.GetAnyBalanceHistory(ctx, c.Param("walletId"), q)
 	})
+	if ok {
+		writeHistory(c, page)
+	}
 }
 
 // GetWalletBalanceHistoryByCurrency
@@ -252,11 +282,27 @@ func (w *WalletController) GetWalletBalanceHistoryByCurrency(c *gin.Context) {
 // @Security BearerAuth
 // @Router /api/v1/me/wallets [get]
 func (w *WalletController) GetUserWallets(c *gin.Context) {
-	userId, ok := currentUserId(c)
-	if !ok {
-		return
+	if userId, ok := currentUserId(c); ok {
+		w.writeUserWallets(c, userId)
 	}
+}
 
+// AdminGetUserWallets
+// @Summary Get a user's wallets
+// @Description The wallets and balances of any user; empty for an unknown user.
+// @Tags Admin
+// @version 1.0
+// @produce json
+// @Success 200 {object} types.HttpGetUserWalletsResp "Response"
+// @failure 400 {object} types.HttpRespError
+// @Security BearerAuth
+// @Param userId path string true "User ID"
+// @Router /admin/v1/users/{userId}/wallets [get]
+func (w *WalletController) AdminGetUserWallets(c *gin.Context) {
+	w.writeUserWallets(c, c.Param("userId"))
+}
+
+func (w *WalletController) writeUserWallets(c *gin.Context, userId string) {
 	uws, err := w.service.GetUserWallets(c.Request.Context(), userId)
 	if err != nil {
 		response.Error(c, err)

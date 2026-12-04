@@ -119,8 +119,10 @@ func (a *App) SetupRoutes() *gin.Engine {
 	users.PUT("/:userId/status", a.userController.SetUserStatus)
 	users.POST("/:userId/activate", a.userController.ActivateUser)
 	users.POST("/:userId/activation-code", a.userController.ReissueActivationCode)
+	users.GET("/:userId/wallets", a.walletController.AdminGetUserWallets)
 	// money enters the system only through the admin: directly, or by approving a request
 	adminV1.POST("/wallets/:walletId/deposit", moneyLimit, a.walletController.Deposit)
+	adminV1.GET("/wallets/:walletId/history", a.walletController.AdminGetWalletBalanceHistory)
 	adminV1.GET("/deposit-requests", a.walletController.ListDepositRequests)
 	adminV1.POST("/deposit-requests/:requestId/approve", moneyLimit, a.walletController.ApproveDepositRequest)
 	adminV1.POST("/deposit-requests/:requestId/reject", a.walletController.RejectDepositRequest)

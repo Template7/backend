@@ -555,6 +555,42 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		}
 	})
 
+	t.Run("admin reads a user's wallets and history", func(t *testing.T) {
+		alice := a.login("alice", "new-pass-alice")
+		wid := a.walletId(alice)
+		a.expect(a.do(http.MethodPost, "/admin/v1/wallets/"+wid+"/deposit", admin, map[string]interface{}{"currency": "usd", "amount": "25"}), http.StatusOK, 3000)
+
+		w := a.raw(http.MethodGet, "/admin/v1/users/"+aliceId+"/wallets", map[string]string{"Authorization": "Bearer " + admin}, nil)
+		var wallets struct {
+			Data []struct {
+				Id       string
+				Balances []struct{ Currency, Amount string }
+			}
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &wallets)
+		if w.Code != http.StatusOK || len(wallets.Data) != 1 || wallets.Data[0].Id != wid {
+			t.Fatalf("wallets = %d %s", w.Code, w.Body)
+		}
+
+		w = a.raw(http.MethodGet, "/admin/v1/wallets/"+wid+"/history", map[string]string{"Authorization": "Bearer " + admin}, nil)
+		var history struct {
+			Data []struct{ Direction, Currency, Amount string }
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &history)
+		if w.Code != http.StatusOK || len(history.Data) != 1 || history.Data[0].Direction != "deposit" || history.Data[0].Amount != "25" {
+			t.Fatalf("history = %d %s", w.Code, w.Body)
+		}
+
+		a.expect(a.do(http.MethodGet, "/admin/v1/wallets/"+aliceId+"/history", admin, nil), http.StatusNotFound, code(t7Error.WalletNotFound))
+		a.expect(a.do(http.MethodGet, "/admin/v1/wallets/not-an-id/history", admin, nil), http.StatusNotFound, code(t7Error.WalletNotFound))
+		r := a.do(http.MethodGet, "/admin/v1/users/"+aliceId+"/wallets", admin, nil)
+		a.expect(r, http.StatusOK, 3000)
+
+		// users can't read others' (or their own) wallets through the admin routes
+		a.expect(a.do(http.MethodGet, "/admin/v1/users/"+aliceId+"/wallets", alice, nil), http.StatusForbidden, code(t7Error.Forbidden))
+		a.expect(a.do(http.MethodGet, "/admin/v1/wallets/"+wid+"/history", alice, nil), http.StatusForbidden, code(t7Error.Forbidden))
+	})
+
 	t.Run("blocking applies at once and ends sessions", func(t *testing.T) {
 		tk := a.loginTokens("alice", "new-pass-alice")
 		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+aliceId+"/status", admin, map[string]string{"status": "blocked"}), http.StatusOK, 3000)

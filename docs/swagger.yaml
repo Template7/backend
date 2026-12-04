@@ -1143,6 +1143,31 @@ paths:
       summary: Set account status
       tags:
       - Admin
+  /admin/v1/users/{userId}/wallets:
+    get:
+      description: The wallets and balances of any user; empty for an unknown user.
+      parameters:
+      - description: User ID
+        in: path
+        name: userId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpGetUserWalletsResp'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Get a user's wallets
+      tags:
+      - Admin
   /admin/v1/wallets/{walletId}/deposit:
     post:
       description: 'Adds money to any wallet. Admin only: users can''t create money.'
@@ -1184,6 +1209,44 @@ paths:
       security:
       - BearerAuth: []
       summary: Deposit into a wallet (admin)
+      tags:
+      - Admin
+  /admin/v1/wallets/{walletId}/history:
+    get:
+      description: One page of the history of any user's wallet, oldest first. Pass
+        nextCursor as ?cursor= for the next page.
+      parameters:
+      - description: Wallet ID
+        in: path
+        name: walletId
+        required: true
+        type: string
+      - description: nextCursor of the previous page
+        in: query
+        name: cursor
+        type: string
+      - description: page size, 1-200 (default 50)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Response
+          schema:
+            $ref: '#/definitions/types.HttpGetWalletBalanceHistoryResp'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+        "404":
+          description: wallet not found
+          schema:
+            $ref: '#/definitions/types.HttpRespError'
+      security:
+      - BearerAuth: []
+      summary: Get any wallet's balance record
       tags:
       - Admin
   /admin/v1/withdraw-requests:
