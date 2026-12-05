@@ -220,7 +220,7 @@ var (
 
 	CannotChangeOwnAccount = &Error{
 		Code:    codeCannotChangeOwnAccount,
-		Message: "admins can't block, delete or change the role of their own account",
+		Message: "admins can't block or delete their own account",
 		status:  http.StatusBadRequest,
 	}
 

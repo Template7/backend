@@ -217,7 +217,7 @@ func (w *WalletController) request(c *gin.Context, kind string) {
 		response.BindError(c, err)
 		return
 	}
-	mr, ok := moneyRequest(c, c.Param("walletId"), "", req.Currency, req.Amount.String(), req.Note)
+	mr, ok := moneyRequest(c, false, c.Param("walletId"), "", req.Currency, req.Amount.String(), req.Note)
 	if !ok {
 		return
 	}

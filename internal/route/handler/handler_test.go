@@ -44,6 +44,11 @@ func (s *stubWallet) Transfer(_ context.Context, r wallet.MoneyRequest) error {
 	return s.err
 }
 
+func (s *stubWallet) Request(_ context.Context, _ string, r wallet.MoneyRequest) (wallet.WalletRequest, error) {
+	s.got = r
+	return wallet.WalletRequest{}, s.err
+}
+
 func (s *stubWallet) GetBalanceHistory(_ context.Context, _, _ string, q wallet.HistoryQuery) (wallet.HistoryPage, error) {
 	s.query = q
 	return wallet.HistoryPage{
@@ -123,6 +128,18 @@ func TestDeposit_IdempotencyKeyHeader(t *testing.T) {
 	code, _, _ = call(t, r, http.MethodPost, "/w/w-1/deposit", `{"currency":"usd","amount":1}`, map[string]string{types.HeaderIdempotencyKey: strings.Repeat("k", 65)})
 	if code != http.StatusBadRequest {
 		t.Fatalf("over-long key: status %d, want 400", code)
+	}
+}
+
+// Deposit and withdraw requests don't honour Idempotency-Key, so they neither
+// pass it on nor reject a long one.
+func TestRequest_IgnoresIdempotencyKey(t *testing.T) {
+	svc := &stubWallet{}
+	r := router(http.MethodPost, "/w/:walletId/deposit-requests", NewWalletController(svc).RequestDeposit)
+
+	code, _, body := call(t, r, http.MethodPost, "/w/w-1/deposit-requests", `{"currency":"usd","amount":1}`, map[string]string{types.HeaderIdempotencyKey: strings.Repeat("k", 65)})
+	if code != http.StatusOK || svc.got.IdempotencyKey != "" {
+		t.Fatalf("status %d, key %q: %s", code, svc.got.IdempotencyKey, body)
 	}
 }
 
