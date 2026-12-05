@@ -22,16 +22,20 @@ func NewWalletController(service wallet.Service) *WalletController {
 }
 
 // moneyRequest builds the service request from the parts every money endpoint
-// shares; on failure the response is already written.
-func moneyRequest(c *gin.Context, walletId, toWalletId, cur string, amount string, note string) (wallet.MoneyRequest, bool) {
+// shares; on failure the response is already written. idempotent says whether
+// the endpoint honours the Idempotency-Key header; the others ignore it.
+func moneyRequest(c *gin.Context, idempotent bool, walletId, toWalletId, cur string, amount string, note string) (wallet.MoneyRequest, bool) {
 	userId, ok := currentUserId(c)
 	if !ok {
 		return wallet.MoneyRequest{}, false
 	}
-	key := c.GetHeader(types.HeaderIdempotencyKey)
-	if len(key) > maxIdempotencyKeyLen {
-		response.BadRequest(c, "Idempotency-Key longer than 64 characters")
-		return wallet.MoneyRequest{}, false
+	var key string
+	if idempotent {
+		key = c.GetHeader(types.HeaderIdempotencyKey)
+		if len(key) > maxIdempotencyKeyLen {
+			response.BadRequest(c, "Idempotency-Key longer than 64 characters")
+			return wallet.MoneyRequest{}, false
+		}
 	}
 	parsed, _ := currency.Parse(cur) // validated by the "currency" binding
 	return wallet.MoneyRequest{
@@ -95,7 +99,7 @@ func (w *WalletController) Deposit(c *gin.Context) {
 		response.BindError(c, err)
 		return
 	}
-	mr, ok := moneyRequest(c, c.Param("walletId"), "", req.Currency, req.Amount.String(), req.Note)
+	mr, ok := moneyRequest(c, true, c.Param("walletId"), "", req.Currency, req.Amount.String(), req.Note)
 	if !ok {
 		return
 	}
@@ -127,7 +131,7 @@ func (w *WalletController) Transfer(c *gin.Context) {
 		response.BindError(c, err)
 		return
 	}
-	mr, ok := moneyRequest(c, req.FromWalletId, req.ToWalletId, req.Currency, req.Amount.String(), req.Note)
+	mr, ok := moneyRequest(c, true, req.FromWalletId, req.ToWalletId, req.Currency, req.Amount.String(), req.Note)
 	if !ok {
 		return
 	}
