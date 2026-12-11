@@ -11,7 +11,7 @@ COPY . .
 # docs/ and cmd/wire_gen.go are committed and checked by CI, so nothing is generated here
 RUN CGO_ENABLED=0 go build -ldflags="-X 'github.com/Template7/backend/internal.CommitHash=$COMMIT_HASH'" -o /out/backend ./cmd
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 # fixed numeric ids, so Kubernetes can verify runAsNonRoot
 RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
