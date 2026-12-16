@@ -171,8 +171,11 @@ func TestHistory_QueryAndCursor(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status %d: %s", code, body)
 	}
-	if svc.query.Limit != 10 || svc.query.Cursor != "7" || svc.query.Currency == nil || *svc.query.Currency != walletV1.Currency_jpy {
+	if svc.query.Limit != 10 || svc.query.Cursor != "7" || svc.query.Currency == nil || *svc.query.Currency != walletV1.Currency_jpy || svc.query.Newest {
 		t.Fatalf("query = %+v", svc.query)
+	}
+	if code, _, _ := call(t, r, http.MethodGet, "/w/w-1/currencies/jpy/history?order=desc", "", nil); code != http.StatusOK || !svc.query.Newest {
+		t.Fatalf("order=desc: status %d, newest %v", code, svc.query.Newest)
 	}
 	var resp types.HttpGetWalletBalanceHistoryByCurrencyResp
 	_ = json.Unmarshal(body, &resp)
@@ -180,7 +183,7 @@ func TestHistory_QueryAndCursor(t *testing.T) {
 		t.Fatalf("resp = %+v", resp)
 	}
 
-	for _, bad := range []string{"?limit=-1", "?limit=201", "?cursor=abc"} {
+	for _, bad := range []string{"?limit=-1", "?limit=201", "?cursor=abc", "?order=newest"} {
 		if code, _, _ := call(t, r, http.MethodGet, "/w/w-1/currencies/jpy/history"+bad, "", nil); code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", bad, code)
 		}

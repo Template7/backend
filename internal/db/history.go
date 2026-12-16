@@ -21,8 +21,11 @@ func (c *client) CreateTransferHistory(ctx context.Context, data models.Transfer
 // HistoryFilter selects one page of a wallet's history.
 type HistoryFilter struct {
 	Currency string // empty: all currencies
-	AfterId  int64  // return entries after this id (0: from the start)
-	Limit    int    // at most this many entries; must be > 0
+	// Cursor: the id of the last entry of the previous page; entries after it
+	// in the chosen order are returned (0: from the start)
+	Cursor int64
+	Desc   bool // newest first
+	Limit  int  // at most this many entries; must be > 0
 }
 
 // historySources are the four kinds of entries in a wallet's history: the
@@ -39,13 +42,20 @@ var historySources = []struct{ table, walletCol, columns string }{
 }
 
 // GetWalletBalanceHistory returns deposits, withdrawals and transfers of the
-// wallet ordered by id. Ids are snowflake ids (time ordered and unique across
-// all history tables), so this is chronological and a stable cursor.
+// wallet ordered by id, ascending or (f.Desc) descending. Ids are snowflake ids
+// (time ordered and unique across all history tables), so this is
+// chronological and a stable cursor.
 func (c *client) GetWalletBalanceHistory(ctx context.Context, walletId string, f HistoryFilter) ([]models.WalletBalanceHistory, error) {
+	cmp, order := " > ?", "id"
+	if f.Desc {
+		cmp, order = " < ?", "id DESC"
+	}
 	parts := make([]interface{}, len(historySources))
 	for i, src := range historySources {
-		q := c.db(ctx).Table(src.table).Select(src.columns).
-			Where(src.walletCol+" = ? AND id > ?", walletId, f.AfterId)
+		q := c.db(ctx).Table(src.table).Select(src.columns).Where(src.walletCol+" = ?", walletId)
+		if f.Cursor > 0 || !f.Desc {
+			q = q.Where("id"+cmp, f.Cursor)
+		}
 		if f.Currency != "" {
 			q = q.Where("currency = ?", f.Currency)
 		}
@@ -54,7 +64,7 @@ func (c *client) GetWalletBalanceHistory(ctx context.Context, walletId string, f
 
 	union := c.db(ctx).Raw("? UNION ALL ? UNION ALL ? UNION ALL ?", parts...)
 	var wbh []models.WalletBalanceHistory
-	if err := c.db(ctx).Table("(?) AS u", union).Order("id").Limit(f.Limit).Scan(&wbh).Error; err != nil {
+	if err := c.db(ctx).Table("(?) AS u", union).Order(order).Limit(f.Limit).Scan(&wbh).Error; err != nil {
 		return nil, err
 	}
 	return wbh, nil

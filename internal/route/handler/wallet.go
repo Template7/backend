@@ -162,7 +162,7 @@ func (w *WalletController) fetchHistory(c *gin.Context, cur *walletV1.Currency,
 		response.BadRequest(c, err.Error())
 		return wallet.HistoryPage{}, false
 	}
-	page, err := fetch(c.Request.Context(), wallet.HistoryQuery{Currency: cur, Cursor: q.Cursor, Limit: q.Limit})
+	page, err := fetch(c.Request.Context(), wallet.HistoryQuery{Currency: cur, Cursor: q.Cursor, Limit: q.Limit, Newest: q.Order == "desc"})
 	if err != nil {
 		response.Error(c, err)
 		return wallet.HistoryPage{}, false
@@ -192,7 +192,7 @@ func writeHistory(c *gin.Context, page wallet.HistoryPage) {
 
 // GetWalletBalanceHistory
 // @Summary Get wallet balance record
-// @Description One page of the history, oldest first. Pass nextCursor as ?cursor= for the next page.
+// @Description One page of the history, oldest first, or newest first with ?order=desc. Pass nextCursor as ?cursor= for the next page.
 // @Tags User
 // @version 1.0
 // @produce json
@@ -201,6 +201,7 @@ func writeHistory(c *gin.Context, page wallet.HistoryPage) {
 // @Security BearerAuth
 // @Param walletId path string true "Wallet ID"
 // @Param cursor query string false "nextCursor of the previous page"
+// @Param order query string false "asc: oldest first (default); desc: newest first" Enums(asc, desc)
 // @Param limit query int false "page size, 1-200 (default 50)"
 // @Router /api/v1/wallets/{walletId}/history [get]
 func (w *WalletController) GetWalletBalanceHistory(c *gin.Context) {
@@ -211,7 +212,7 @@ func (w *WalletController) GetWalletBalanceHistory(c *gin.Context) {
 
 // AdminGetWalletBalanceHistory
 // @Summary Get any wallet's balance record
-// @Description One page of the history of any user's wallet, oldest first. Pass nextCursor as ?cursor= for the next page.
+// @Description One page of the history of any user's wallet, oldest first, or newest first with ?order=desc. Pass nextCursor as ?cursor= for the next page.
 // @Tags Admin
 // @version 1.0
 // @produce json
@@ -221,6 +222,7 @@ func (w *WalletController) GetWalletBalanceHistory(c *gin.Context) {
 // @Security BearerAuth
 // @Param walletId path string true "Wallet ID"
 // @Param cursor query string false "nextCursor of the previous page"
+// @Param order query string false "asc: oldest first (default); desc: newest first" Enums(asc, desc)
 // @Param limit query int false "page size, 1-200 (default 50)"
 // @Router /admin/v1/wallets/{walletId}/history [get]
 func (w *WalletController) AdminGetWalletBalanceHistory(c *gin.Context) {
@@ -234,7 +236,7 @@ func (w *WalletController) AdminGetWalletBalanceHistory(c *gin.Context) {
 
 // GetWalletBalanceHistoryByCurrency
 // @Summary Get wallet balance record
-// @Description One page of the history in one currency, oldest first. Pass nextCursor as ?cursor= for the next page.
+// @Description One page of the history in one currency, oldest first, or newest first with ?order=desc. Pass nextCursor as ?cursor= for the next page.
 // @Tags User
 // @version 1.0
 // @produce json
@@ -244,6 +246,7 @@ func (w *WalletController) AdminGetWalletBalanceHistory(c *gin.Context) {
 // @Param walletId path string true "Wallet ID"
 // @Param currency path string true "Currency" Enums(ntd, usd, jpy, cny)
 // @Param cursor query string false "nextCursor of the previous page"
+// @Param order query string false "asc: oldest first (default); desc: newest first" Enums(asc, desc)
 // @Param limit query int false "page size, 1-200 (default 50)"
 // @Router /api/v1/wallets/{walletId}/currencies/{currency}/history [get]
 func (w *WalletController) GetWalletBalanceHistoryByCurrency(c *gin.Context) {

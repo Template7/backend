@@ -714,7 +714,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "One page of the history of any user's wallet, oldest first. Pass nextCursor as ?cursor= for the next page.",
+                "description": "One page of the history of any user's wallet, oldest first, or newest first with ?order=desc. Pass nextCursor as ?cursor= for the next page.",
                 "produces": [
                     "application/json"
                 ],
@@ -734,6 +734,16 @@ const docTemplate = `{
                         "type": "string",
                         "description": "nextCursor of the previous page",
                         "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "asc",
+                            "desc"
+                        ],
+                        "type": "string",
+                        "description": "asc: oldest first (default); desc: newest first",
+                        "name": "order",
                         "in": "query"
                     },
                     {
@@ -1500,7 +1510,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "One page of the history in one currency, oldest first. Pass nextCursor as ?cursor= for the next page.",
+                "description": "One page of the history in one currency, oldest first, or newest first with ?order=desc. Pass nextCursor as ?cursor= for the next page.",
                 "produces": [
                     "application/json"
                 ],
@@ -1533,6 +1543,16 @@ const docTemplate = `{
                         "type": "string",
                         "description": "nextCursor of the previous page",
                         "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "asc",
+                            "desc"
+                        ],
+                        "type": "string",
+                        "description": "asc: oldest first (default); desc: newest first",
+                        "name": "order",
                         "in": "query"
                     },
                     {
@@ -1626,7 +1646,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "One page of the history, oldest first. Pass nextCursor as ?cursor= for the next page.",
+                "description": "One page of the history, oldest first, or newest first with ?order=desc. Pass nextCursor as ?cursor= for the next page.",
                 "produces": [
                     "application/json"
                 ],
@@ -1646,6 +1666,16 @@ const docTemplate = `{
                         "type": "string",
                         "description": "nextCursor of the previous page",
                         "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "asc",
+                            "desc"
+                        ],
+                        "type": "string",
+                        "description": "asc: oldest first (default); desc: newest first",
+                        "name": "order",
                         "in": "query"
                     },
                     {
