@@ -2,6 +2,7 @@ package internal
 
 import (
 	"context"
+	"time"
 
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/config"
@@ -23,6 +24,8 @@ func ProvideSqlCore(cfg *config.Config, log *logger.Logger) *gorm.DB {
 	core, err := backendDb.Connect(backendDb.PostgresConfig{
 		Host: pg.Host, Port: pg.Port, User: pg.User, Password: pg.Password, Name: pg.Name,
 		SslMode: pg.SslMode, MaxConns: pg.MaxConns, MinConns: pg.MinConns,
+		StatementTimeout: seconds(pg.StatementTimeoutSeconds, 10),
+		LockTimeout:      seconds(pg.LockTimeoutSeconds, 5),
 	})
 	if err != nil {
 		log.WithError(err).With("host", pg.Host).With("db", pg.Name).Panic("fail to connect to postgres")
@@ -69,4 +72,16 @@ func ProvidePolicyWatcher(core *redis.Client, log *logger.Logger) persist.Watche
 
 func ProvideLogger(cfg *config.Config) *logger.Logger {
 	return logger.New(cfg.Log.Level, cfg.Log.Format, CommitHash)
+}
+
+// seconds turns a config value into a duration: 0 means def seconds, a
+// negative value no limit (0).
+func seconds(v, def int) time.Duration {
+	switch {
+	case v == 0:
+		return time.Duration(def) * time.Second
+	case v < 0:
+		return 0
+	}
+	return time.Duration(v) * time.Second
 }

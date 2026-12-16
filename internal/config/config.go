@@ -25,6 +25,9 @@ type Config struct {
 		// TrustedProxies are the proxy/load balancer addresses (IPs or CIDRs) whose
 		// X-Forwarded-For header is believed. Empty: use the connection's address.
 		TrustedProxies []string
+		// RequestTimeoutSeconds: a request's context is cancelled after this, so
+		// its database and Redis calls stop (default 15; -1: no limit)
+		RequestTimeoutSeconds int
 		// NodeId (0-1023) makes this instance's snowflake ids unique; give every
 		// replica its own. -1: lease a free one from Redis (see idgen.Lease).
 		NodeId int
@@ -76,6 +79,10 @@ type Config struct {
 			SslMode  string // disable | require | verify-full ...
 			MaxConns int
 			MinConns int // idle connections kept open
+			// StatementTimeoutSeconds caps one SQL statement (default 10),
+			// LockTimeoutSeconds one wait for a lock (default 5); -1: no limit
+			StatementTimeoutSeconds int
+			LockTimeoutSeconds      int
 			// MigrateOnStart applies pending migrations at startup (under an advisory
 			// lock, so concurrent replicas are safe).
 			MigrateOnStart bool
