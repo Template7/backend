@@ -10,16 +10,24 @@ import (
 
 // Login checks the credentials, starts a session and returns its tokens.
 //
-// Attempts are counted per username and per client IP. Each attempt is reserved
-// (counted) atomically before the password is checked, so parallel guesses can't
-// all slip in under the limit; the reservation is kept only if the password was
-// wrong. Once a count passes its limit, logins are refused with TooManyAttempts
-// until the window ends, even with the right password. A successful login clears
-// the username's count. A blocked account is refused with BlockedAccount once
-// its password checks out (not counted as a failure). If the cache is unavailable, logins are not limited
-// (fail open).
+// Failed attempts are counted three ways within the window:
+//   - per username and client IP (perUser): one place guessing one password;
+//   - per client IP (perIp): one place spraying many usernames;
+//   - per username from any IP (perAccount): guessing spread over many IPs. This
+//     one is not enforced on an IP the account logged in from recently, so
+//     nobody can lock an account (the admin's above all) out of the networks it
+//     already uses by failing logins for it from elsewhere.
+//
+// Each attempt is reserved (counted) atomically before the password is checked,
+// so parallel guesses can't all slip in under a limit; the reservation is kept
+// only if the password was wrong. Once a count passes its limit, logins are
+// refused with TooManyAttempts until the window ends, even with the right
+// password. A successful login clears its username and IP count and remembers
+// the IP. A blocked account is refused with BlockedAccount once its password
+// checks out (not counted as a failure). If the cache is unavailable, logins
+// are not limited (fail open).
 func (s *service) Login(ctx context.Context, username string, password string, clientIp string) (Tokens, error) {
-	keys := s.failureKeys(username, clientIp)
+	keys := s.failureKeys(ctx, username, clientIp)
 	reserved, limited := s.reserveAttempt(ctx, keys)
 	if limited {
 		s.release(ctx, reserved)
@@ -35,14 +43,15 @@ func (s *service) Login(ctx context.Context, username string, password string, c
 		return Tokens{}, err
 	}
 
-	if keys.user != "" {
-		if err := s.cache.ResetLoginFailures(ctx, keys.user); err != nil {
+	if keys.userIp != "" {
+		if err := s.cache.ResetLoginFailures(ctx, keys.userIp); err != nil {
 			s.log.WithContext(ctx).WithError(err).Warn("fail to reset login failures")
 		}
+		if err := s.cache.RememberLoginIp(ctx, keys.userIp, knownIpTtl); err != nil {
+			s.log.WithContext(ctx).WithError(err).Warn("fail to remember login ip")
+		}
 	}
-	if keys.ip != "" {
-		s.release(ctx, []string{keys.ip})
-	}
+	s.release(ctx, []string{keys.ip, keys.account})
 	return tokens, nil
 }
 
@@ -72,14 +81,24 @@ func (s *service) checkCredentials(ctx context.Context, username string, passwor
 }
 
 type failureKeys struct {
-	user string
-	ip   string // empty when the client IP is unknown
+	userIp  string // username and IP; empty when the client IP is unknown
+	ip      string // empty when the client IP is unknown
+	account string // empty when the account's limit doesn't apply (a known IP)
 }
 
-func (s *service) failureKeys(username string, clientIp string) failureKeys {
-	k := failureKeys{user: "user:" + username}
-	if clientIp != "" {
-		k.ip = "ip:" + clientIp
+func (s *service) failureKeys(ctx context.Context, username string, clientIp string) failureKeys {
+	k := failureKeys{account: "user:" + username}
+	if clientIp == "" {
+		return k
+	}
+	k.userIp = "user:" + username + "@" + clientIp
+	k.ip = "ip:" + clientIp
+	known, err := s.cache.IsKnownLoginIp(ctx, k.userIp)
+	if err != nil {
+		s.log.WithContext(ctx).WithError(err).Warn("fail to check login ip, treating it as new")
+	}
+	if known {
+		k.account = ""
 	}
 	return k
 }
@@ -90,7 +109,7 @@ func (s *service) reserveAttempt(ctx context.Context, keys failureKeys) (reserve
 	for _, k := range []struct {
 		key   string
 		limit int64
-	}{{keys.user, s.limits.perUser}, {keys.ip, s.limits.perIp}} {
+	}{{keys.userIp, s.limits.perUser}, {keys.ip, s.limits.perIp}, {keys.account, s.limits.perAccount}} {
 		if k.key == "" {
 			continue
 		}
@@ -110,6 +129,9 @@ func (s *service) reserveAttempt(ctx context.Context, keys failureKeys) (reserve
 // release takes back the attempts counted on keys.
 func (s *service) release(ctx context.Context, keys []string) {
 	for _, key := range keys {
+		if key == "" {
+			continue
+		}
 		if err := s.cache.DecrLoginFailures(ctx, key); err != nil {
 			s.log.WithContext(ctx).WithError(err).Warn("fail to release login attempt")
 		}

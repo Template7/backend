@@ -19,6 +19,7 @@ type Memory struct {
 	failures map[string]entry
 	sessions map[string]session
 	statuses map[string]entry
+	knownIps map[string]time.Time
 
 	// Down makes every call fail, to test behaviour without a cache.
 	Down bool
@@ -46,6 +47,7 @@ func New() *Memory {
 		failures: map[string]entry{},
 		sessions: map[string]session{},
 		statuses: map[string]entry{},
+		knownIps: map[string]time.Time{},
 	}
 }
 
@@ -125,6 +127,25 @@ func (m *Memory) DecrLoginFailures(_ context.Context, key string) error {
 		m.failures[key] = c
 	}
 	return nil
+}
+
+func (m *Memory) RememberLoginIp(_ context.Context, key string, ttl time.Duration) error {
+	unlock, err := m.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m.knownIps[key] = time.Now().Add(ttl)
+	return nil
+}
+
+func (m *Memory) IsKnownLoginIp(_ context.Context, key string) (bool, error) {
+	unlock, err := m.lock()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	return time.Now().Before(m.knownIps[key]), nil
 }
 
 func (m *Memory) CountRequest(ctx context.Context, key string, window time.Duration) (int64, error) {

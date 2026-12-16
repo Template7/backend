@@ -46,8 +46,11 @@ Other routes only verify the access token, which keeps working until it expires 
 minutes). Role and account status are always read live, so blocked or deleted users are
 stopped at once everywhere.
 
-**Failed logins.** After 5 failed logins for a username, or 20 from one IP, further attempts
-get 429 for 15 minutes (`auth.login.*`). A blocked account is refused with 403 (code 1045),
+**Failed logins.** Within 15 minutes, after 5 failed logins for a username from one IP, 20
+from one IP for any usernames, or 50 for a username from IPs it hasn't logged in from in
+the last 30 days, further attempts get 429 (code 1050) until the window ends
+(`auth.login.*`). An IP the account logged in from recently is not affected by failures
+from elsewhere, so the account can't be locked out of it. A blocked account is refused with 403 (code 1045),
 but only after a correct password, so a wrong password can't reveal the account's status.
 
 ## Your account

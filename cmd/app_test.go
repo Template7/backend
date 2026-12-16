@@ -262,7 +262,7 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	t.Run("repeated failed logins are locked out with 429", func(t *testing.T) {
-		// default limit: 5 failures per username
+		// default limit: 5 failures per username from one IP
 		for i := 0; i < 5; i++ {
 			a.expect(a.do(http.MethodPost, "/api/v1/login/native", "", map[string]string{"username": "carol", "password": "wrong"}),
 				http.StatusUnauthorized, code(t7Error.SignInFail))
