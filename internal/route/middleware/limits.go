@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"time"
@@ -60,4 +61,19 @@ func ByUser(c *gin.Context) string {
 // ByIp keys a rate limit by the client IP (see service.trustedProxies).
 func ByIp(c *gin.Context) string {
 	return c.ClientIP()
+}
+
+// Timeout cancels the request's context after d, so a slow query or lock wait
+// stops instead of holding a database connection; d <= 0 sets no limit.
+func Timeout(d time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if d <= 0 {
+			c.Next()
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), d)
+		defer cancel()
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	}
 }

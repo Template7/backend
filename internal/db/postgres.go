@@ -22,6 +22,10 @@ type PostgresConfig struct {
 	Port, MaxConns, MinConns            int
 	// SearchPath optionally sets the schema (tests use one schema per test).
 	SearchPath string
+	// StatementTimeout and LockTimeout cap one statement and one wait for a
+	// row or table lock, so a stuck query can't hold a pool connection for
+	// ever; 0 means no limit. Migrations lift both.
+	StatementTimeout, LockTimeout time.Duration
 }
 
 // DSN builds the connection URL. Never log it: it contains the password.
@@ -41,6 +45,13 @@ func (c PostgresConfig) DSN() string {
 	q.Set("TimeZone", "UTC")
 	if c.SearchPath != "" {
 		q.Set("search_path", c.SearchPath)
+	}
+	// unknown parameters are sent to the server as session settings
+	if c.StatementTimeout > 0 {
+		q.Set("statement_timeout", strconv.FormatInt(c.StatementTimeout.Milliseconds(), 10))
+	}
+	if c.LockTimeout > 0 {
+		q.Set("lock_timeout", strconv.FormatInt(c.LockTimeout.Milliseconds(), 10))
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -110,6 +121,12 @@ func Migrate(ctx context.Context, core *gorm.DB) ([]string, error) {
 	var applied []string
 	// one connection: session advisory locks belong to a connection
 	err = core.WithContext(ctx).Connection(func(conn *gorm.DB) error {
+		// a migration may run long, and waits for other replicas' migrations:
+		// no timeouts here; RESET gives the connection back its own settings
+		if err := conn.Exec("SET statement_timeout = 0; SET lock_timeout = 0").Error; err != nil {
+			return err
+		}
+		defer conn.Exec("RESET statement_timeout; RESET lock_timeout")
 		if err := conn.Exec("SELECT pg_advisory_lock(?)", migrationLockId).Error; err != nil {
 			return fmt.Errorf("lock: %w", err)
 		}

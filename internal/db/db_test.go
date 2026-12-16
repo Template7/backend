@@ -3,7 +3,9 @@ package db_test
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -397,5 +399,48 @@ func TestDashboardQueries(t *testing.T) {
 	newUsers, err := c.DailyNewUsers(ctx, from, from.AddDate(0, 0, 2))
 	if err != nil || len(newUsers) != 1 || newUsers[0].Count != 2 || newUsers[0].Day != now.Format("2006-01-02") {
 		t.Fatalf("new users = %+v, %v", newUsers, err)
+	}
+}
+
+func TestDSN_SetsTimeouts(t *testing.T) {
+	dsn := db.PostgresConfig{Host: "h", Port: 5432, User: "u", Name: "n",
+		StatementTimeout: 10 * time.Second, LockTimeout: 5 * time.Second}.DSN()
+	if !strings.Contains(dsn, "statement_timeout=10000") || !strings.Contains(dsn, "lock_timeout=5000") {
+		t.Fatalf("dsn = %s", dsn)
+	}
+	if dsn := (db.PostgresConfig{Host: "h", Port: 5432}).DSN(); strings.Contains(dsn, "timeout") {
+		t.Fatalf("no timeouts configured, dsn = %s", dsn)
+	}
+}
+
+func TestStatementTimeout_StopsSlowQueries(t *testing.T) {
+	core := dbtest.OpenEmpty(t, 1, url.Values{"statement_timeout": {"200"}})
+	start := time.Now()
+	err := core.Exec("SELECT pg_sleep(2)").Error
+	if err == nil || !strings.Contains(err.Error(), "statement timeout") {
+		t.Fatalf("err = %v, want a statement timeout", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("took %v", time.Since(start))
+	}
+}
+
+// Migrations lift the timeouts while they run, then the connection gets its
+// own settings back.
+func TestMigrate_LiftsAndRestoresTimeouts(t *testing.T) {
+	// one connection, so the one Migrate used is the one checked after
+	core := dbtest.OpenEmpty(t, 1, url.Values{"statement_timeout": {"7000"}, "lock_timeout": {"3000"}})
+	if _, err := db.Migrate(ctx, core); err != nil {
+		t.Fatal(err)
+	}
+	var st, lt string
+	if err := core.Raw("SHOW statement_timeout").Scan(&st).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Raw("SHOW lock_timeout").Scan(&lt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if st != "7s" || lt != "3s" {
+		t.Fatalf("after migrate: statement_timeout %s, lock_timeout %s; want 7s, 3s", st, lt)
 	}
 }

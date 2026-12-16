@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Template7/backend/internal/auth"
 	"github.com/Template7/backend/internal/cache/cachetest"
@@ -231,4 +232,27 @@ func TestActiveSession(t *testing.T) {
 			t.Fatalf("live session: code=%d reached=%v", code, reached)
 		}
 	}
+}
+
+func TestTimeout_CancelsRequestContext(t *testing.T) {
+	r := gin.New()
+	r.GET("/slow", Timeout(50*time.Millisecond), func(c *gin.Context) {
+		select {
+		case <-c.Request.Context().Done():
+			c.String(http.StatusServiceUnavailable, "cancelled")
+		case <-time.After(2 * time.Second):
+			c.String(http.StatusOK, "finished")
+		}
+	})
+	r.GET("/unlimited", Timeout(0), func(c *gin.Context) {
+		if _, ok := c.Request.Context().Deadline(); ok {
+			t.Error("Timeout(0) must not set a deadline")
+		}
+	})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/slow", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d (%s), want the context cancelled", w.Code, w.Body)
+	}
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/unlimited", nil))
 }
