@@ -272,26 +272,32 @@ func TestGetBalanceHistory_Pages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var amounts []string
-	q := HistoryQuery{Limit: 2}
-	for pages := 0; ; pages++ {
-		page, err := s.GetBalanceHistory(ctx, f.alice, f.aliceW, q)
-		if err != nil {
-			t.Fatal(err)
+	all := func(newest bool) string {
+		var amounts []string
+		q := HistoryQuery{Limit: 2, Newest: newest}
+		for pages := 0; ; pages++ {
+			page, err := s.GetBalanceHistory(ctx, f.alice, f.aliceW, q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range page.Entries {
+				amounts = append(amounts, e.Amount)
+			}
+			if page.NextCursor == "" {
+				break
+			}
+			if pages > 5 {
+				t.Fatal("too many pages")
+			}
+			q.Cursor = page.NextCursor
 		}
-		for _, e := range page.Entries {
-			amounts = append(amounts, e.Amount)
-		}
-		if page.NextCursor == "" {
-			break
-		}
-		if pages > 5 {
-			t.Fatal("too many pages")
-		}
-		q.Cursor = page.NextCursor
+		return strings.Join(amounts, ",")
 	}
-	if got := strings.Join(amounts, ","); got != "1,2,3,4,5,7" {
-		t.Fatalf("amounts = %s, want 1,2,3,4,5,7 in order", got)
+	if got := all(false); got != "1,2,3,4,5,7" {
+		t.Fatalf("oldest first = %s, want 1,2,3,4,5,7", got)
+	}
+	if got := all(true); got != "7,5,4,3,2,1" {
+		t.Fatalf("newest first = %s, want 7,5,4,3,2,1", got)
 	}
 
 	cur := v1.Currency_jpy

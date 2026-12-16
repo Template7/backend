@@ -65,4 +65,6 @@ type HttpGetWalletBalanceHistoryByCurrencyData struct {
 type HttpHistoryQuery struct {
 	Cursor string `form:"cursor" binding:"omitempty,numeric,max=20"`
 	Limit  int    `form:"limit" binding:"omitempty,min=1,max=200"`
+	// Order: asc (default) is oldest first, desc newest first
+	Order string `form:"order" binding:"omitempty,oneof=asc desc"`
 }

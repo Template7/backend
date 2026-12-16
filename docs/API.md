@@ -66,7 +66,8 @@ Everything about the caller's own account is under `/api/v1/me`:
 | `GET /api/v1/me/{kind}-requests` | Your deposit or withdrawal requests (below) |
 
 A single wallet is `GET /api/v1/wallets/{walletId}`, and its history
-`GET /api/v1/wallets/{walletId}/history` (oldest first, paged), optionally for one currency:
+`GET /api/v1/wallets/{walletId}/history` (oldest first, or newest first with `?order=desc`;
+paged with `?cursor=` and `?limit=`), optionally for one currency:
 `.../currencies/{currency}/history`. Someone else's wallet is not found.
 
 ## Money
@@ -125,7 +126,7 @@ There is one admin, the owner (see the README). Admin routes are under `/admin/v
 | `PUT /admin/v1/users/{userId}/status` | `activated`, `initialized` or `blocked`; blocking also ends the user's sessions. Applies on the user's next request. |
 | `DELETE /admin/v1/users/{userId}` | Refused while the user's wallets hold money (409, code 1060) |
 | `GET /admin/v1/users/{userId}/wallets` | The user's wallets and balances (empty for an unknown user) |
-| `GET /admin/v1/wallets/{walletId}/history` | Any wallet's history, oldest first, paged; 404 for an unknown wallet |
+| `GET /admin/v1/wallets/{walletId}/history` | Any wallet's history, oldest first (or `?order=desc`), paged; 404 for an unknown wallet |
 
 The admin can't block or delete their own account (400, code 1061).
 
