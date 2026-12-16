@@ -188,7 +188,7 @@ Codes are stable API: they never change meaning, and retired codes are not reuse
 | 1058 | 413 | `PayloadTooLarge` | request body too large |
 | 1059 | 404 | `RouteNotFound` | no such endpoint |
 | 1060 | 409 | `WalletNotEmpty` | the user's wallets still hold money |
-| 1061 | 400 | `CannotChangeOwnAccount` | admins can't block, delete or change the role of their own account |
+| 1061 | 400 | `CannotChangeOwnAccount` | admins can't block or delete their own account |
 | 1063 | 400 | `BalanceLimitExceeded` | the balance would exceed its maximum |
 | 1064 | 409 | `ReceiverNotActive` | the receiver's account can't receive money (blocked or not activated) |
 | 1065 | 409 | `TooManyPendingRequests` | too many requests of this kind waiting for approval |
