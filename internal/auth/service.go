@@ -28,7 +28,10 @@ const (
 
 	defaultMaxFailuresPerUser = 5
 	defaultMaxFailuresPerIp   = 20
-	defaultFailureWindow      = 15 * time.Minute
+	defaultMaxFailuresPerAcct = 50
+	// an IP an account logged in from stays known for this long after the login
+	knownIpTtl           = 30 * 24 * time.Hour
+	defaultFailureWindow = 15 * time.Minute
 
 	// a user without roles may have been added on another instance whose notice
 	// we missed; reload the policies at most this often to find out
@@ -89,9 +92,10 @@ func newTokenTtls(cfg *config.Config) tokenTtls {
 }
 
 type loginLimits struct {
-	perUser int64
-	perIp   int64
-	window  time.Duration
+	perUser    int64
+	perIp      int64
+	perAccount int64
+	window     time.Duration
 }
 
 // New builds the auth service. watcher may be nil (single instance, tests).
@@ -172,15 +176,19 @@ func checkPasswordHash(password, hash string) bool {
 
 func newLoginLimits(cfg *config.Config) loginLimits {
 	l := loginLimits{
-		perUser: int64(cfg.Auth.Login.MaxFailuresPerUser),
-		perIp:   int64(cfg.Auth.Login.MaxFailuresPerIp),
-		window:  time.Duration(cfg.Auth.Login.WindowMinutes) * time.Minute,
+		perUser:    int64(cfg.Auth.Login.MaxFailuresPerUser),
+		perIp:      int64(cfg.Auth.Login.MaxFailuresPerIp),
+		perAccount: int64(cfg.Auth.Login.MaxFailuresPerAccount),
+		window:     time.Duration(cfg.Auth.Login.WindowMinutes) * time.Minute,
 	}
 	if l.perUser <= 0 {
 		l.perUser = defaultMaxFailuresPerUser
 	}
 	if l.perIp <= 0 {
 		l.perIp = defaultMaxFailuresPerIp
+	}
+	if l.perAccount <= 0 {
+		l.perAccount = defaultMaxFailuresPerAcct
 	}
 	if l.window <= 0 {
 		l.window = defaultFailureWindow

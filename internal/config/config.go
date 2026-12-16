@@ -53,11 +53,13 @@ type Config struct {
 		// is refreshed; the user logs in again (default 30).
 		MaxSessionDays int
 		Login          struct {
-			// failed logins allowed per username / per client IP within the window;
-			// 0 uses the default
-			MaxFailuresPerUser int
-			MaxFailuresPerIp   int
-			WindowMinutes      int
+			// failed logins allowed within the window, 0 uses the default:
+			// per username and client IP (5), per client IP (20), and per
+			// username from IPs it hasn't logged in from in 30 days (50)
+			MaxFailuresPerUser    int
+			MaxFailuresPerIp      int
+			MaxFailuresPerAccount int
+			WindowMinutes         int
 		}
 	}
 	// RateLimit: requests per minute; 0 uses the default.

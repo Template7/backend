@@ -42,8 +42,9 @@ auth:
   refreshTokenTtlHours: 168 # sliding: each refresh extends the session...
   maxSessionDays: 30 # ...but never past this long after login
   login:
-    maxFailuresPerUser: 5
-    maxFailuresPerIp: 20
+    maxFailuresPerUser: 5 # per username and client IP
+    maxFailuresPerIp: 20 # per client IP, any username
+    maxFailuresPerAccount: 50 # per username, only from IPs it hasn't logged in from in 30 days
     windowMinutes: 15
 
 # requests per minute
