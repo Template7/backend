@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -21,8 +22,9 @@ import (
 var ctx = context.Background()
 
 const (
-	maxPerUser = 3
-	maxPerIp   = 5
+	maxPerUser    = 3
+	maxPerIp      = 5
+	maxPerAccount = 8
 )
 
 // newRealService builds the auth service on SQLite with real casbin, and a user
@@ -55,6 +57,7 @@ func newRealServiceAll(t *testing.T) (Auth, *cachetest.Memory, *gorm.DB) {
 	cfg.Auth.JwtSecret = testSecret
 	cfg.Auth.Login.MaxFailuresPerUser = maxPerUser
 	cfg.Auth.Login.MaxFailuresPerIp = maxPerIp
+	cfg.Auth.Login.MaxFailuresPerAccount = maxPerAccount
 
 	s := New(client, core, mem, nil, logger.New("error", "console", "test"), cfg)
 
@@ -87,16 +90,41 @@ func TestLogin_Success(t *testing.T) {
 	}
 }
 
-func TestLogin_UsernameLockedAfterMaxFailures(t *testing.T) {
+func TestLogin_UsernameLockedFromOneIp(t *testing.T) {
 	s := newRealService(t)
 
 	for i := 0; i < maxPerUser; i++ {
 		_, err := s.Login(ctx, "alice", "wrong", "10.0.0.1")
 		wantCode(t, err, t7Error.SignInFail)
 	}
-	// locked now, even with the right password and from another IP
-	_, err := s.Login(ctx, "alice", "right-password", "10.0.0.2")
+	// locked from that IP now, even with the right password
+	_, err := s.Login(ctx, "alice", "right-password", "10.0.0.1")
 	wantCode(t, err, t7Error.TooManyAttempts)
+	// another IP still gets in: one place can't lock the account
+	if _, err := s.Login(ctx, "alice", "right-password", "10.0.0.2"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLogin_AccountLockedFromNewIpsOnly(t *testing.T) {
+	s := newRealService(t)
+	// alice logs in from her usual IP, which makes it known
+	if _, err := s.Login(ctx, "alice", "right-password", "192.168.1.5"); err != nil {
+		t.Fatal(err)
+	}
+
+	// guesses spread over many IPs, each under its own limits
+	for i := 0; i < maxPerAccount; i++ {
+		_, err := s.Login(ctx, "alice", "wrong", fmt.Sprintf("203.0.113.%d", i))
+		wantCode(t, err, t7Error.SignInFail)
+	}
+	// a new IP is locked out now, even with the right password
+	_, err := s.Login(ctx, "alice", "right-password", "198.51.100.1")
+	wantCode(t, err, t7Error.TooManyAttempts)
+	// her known IP isn't
+	if _, err := s.Login(ctx, "alice", "right-password", "192.168.1.5"); err != nil {
+		t.Fatalf("known IP must not be locked out: %v", err)
+	}
 }
 
 func TestLogin_SuccessResetsUsernameCount(t *testing.T) {
@@ -171,28 +199,40 @@ func TestSyncRolePolicies(t *testing.T) {
 }
 
 func TestLogin_ParallelGuessesCantExceedLimit(t *testing.T) {
-	s := newRealService(t)
-
-	// many concurrent wrong guesses: at most maxPerUser may reach the password check
-	const tries = 20
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	checked := 0
-	for i := 0; i < tries; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, err := s.Login(ctx, "alice", "wrong", "10.0.0."+string(rune('a'+i)))
-			if e, ok := t7Error.ToT7Error(err); ok && e.Code == t7Error.SignInFail.Code {
-				mu.Lock()
-				checked++
-				mu.Unlock()
-			}
-		}()
+	cases := []struct {
+		name  string
+		ip    func(i int) string
+		limit int
+	}{
+		{"one IP", func(int) string { return "10.0.0.1" }, maxPerUser},
+		{"many IPs", func(i int) string { return fmt.Sprintf("10.0.1.%d", i) }, maxPerAccount},
 	}
-	wg.Wait()
-	if checked > maxPerUser {
-		t.Fatalf("%d guesses were checked, limit is %d", checked, maxPerUser)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newRealService(t)
+
+			// many concurrent wrong guesses: at most limit may reach the password check
+			const tries = 20
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			checked := 0
+			for i := 0; i < tries; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_, err := s.Login(ctx, "alice", "wrong", tc.ip(i))
+					if e, ok := t7Error.ToT7Error(err); ok && e.Code == t7Error.SignInFail.Code {
+						mu.Lock()
+						checked++
+						mu.Unlock()
+					}
+				}()
+			}
+			wg.Wait()
+			if checked > tc.limit {
+				t.Fatalf("%d guesses were checked, limit is %d", checked, tc.limit)
+			}
+		})
 	}
 }
 

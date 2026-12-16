@@ -8,6 +8,7 @@ log:
 
 service:
   port: 8080
+  requestTimeoutSeconds: 15 # cancels the request's database and Redis calls; -1: no limit
   metricsPort: 9090 # /metrics, keep this port internal
   # proxies / load balancers whose X-Forwarded-For is trusted (IPs or CIDRs);
   # empty = use the connection address. Set this behind a load balancer, or every
@@ -28,6 +29,8 @@ db:
     sslMode: disable
     maxConns: 16
     minConns: 4
+    statementTimeoutSeconds: 10 # one SQL statement; -1: no limit
+    lockTimeoutSeconds: 5 # one wait for a row or table lock; -1: no limit
     migrateOnStart: true
 
 cache:
@@ -42,8 +45,9 @@ auth:
   refreshTokenTtlHours: 168 # sliding: each refresh extends the session...
   maxSessionDays: 30 # ...but never past this long after login
   login:
-    maxFailuresPerUser: 5
-    maxFailuresPerIp: 20
+    maxFailuresPerUser: 5 # per username and client IP
+    maxFailuresPerIp: 20 # per client IP, any username
+    maxFailuresPerAccount: 50 # per username, only from IPs it hasn't logged in from in 30 days
     windowMinutes: 15
 
 # requests per minute

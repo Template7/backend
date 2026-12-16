@@ -79,6 +79,45 @@ func New(t *testing.T) (db.Client, *gorm.DB) {
 	return db.New(core, logger.New("error", "console", "test")), core
 }
 
+// OpenEmpty opens a pool of maxConns on a fresh, empty schema with extra DSN
+// parameters (e.g. session settings such as statement_timeout).
+func OpenEmpty(t *testing.T, maxConns int, params url.Values) *gorm.DB {
+	t.Helper()
+	dsn := serverDsn(t)
+	admin, err := db.Open(dsn, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "t_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err := admin.Exec("CREATE SCHEMA " + schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	for k, v := range params {
+		q[k] = v
+	}
+	u.RawQuery = q.Encode()
+	core, err := db.Open(u.String(), maxConns, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if sqlDb, err := core.DB(); err == nil {
+			_ = sqlDb.Close()
+		}
+		_ = admin.Exec("DROP SCHEMA " + schema + " CASCADE").Error
+		if sqlDb, err := admin.DB(); err == nil {
+			_ = sqlDb.Close()
+		}
+	})
+	return core
+}
+
 // NewEmpty returns a fresh schema without migrations (for migration tests).
 func NewEmpty(t *testing.T) *gorm.DB {
 	t.Helper()

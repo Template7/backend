@@ -19,6 +19,7 @@ type HistoryQuery struct {
 	Currency *walletV1.Currency // nil: all currencies
 	Cursor   string             // NextCursor of the previous page; empty: first page
 	Limit    int                // 0: DefaultHistoryLimit; capped at MaxHistoryLimit
+	Newest   bool               // newest first; the cursor then pages back in time
 }
 
 // HistoryPage is one page of history; NextCursor is empty on the last page.
@@ -56,7 +57,7 @@ func (s *service) GetAnyBalanceHistory(ctx context.Context, walletId string, q H
 
 // historyFilter checks q and fills in the defaults.
 func historyFilter(q HistoryQuery) (db.HistoryFilter, error) {
-	f := db.HistoryFilter{Limit: q.Limit}
+	f := db.HistoryFilter{Limit: q.Limit, Desc: q.Newest}
 	switch {
 	case f.Limit <= 0:
 		f.Limit = DefaultHistoryLimit
@@ -68,7 +69,7 @@ func historyFilter(q HistoryQuery) (db.HistoryFilter, error) {
 		if err != nil || after < 0 {
 			return f, t7Error.InvalidBody.WithDetail("invalid cursor")
 		}
-		f.AfterId = after
+		f.Cursor = after
 	}
 	if q.Currency != nil {
 		f.Currency = q.Currency.String()

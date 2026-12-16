@@ -11,6 +11,7 @@ import (
 const (
 	cacheKeyUserActivationCode = "activationCode"
 	cacheKeyLoginFailures      = "loginFailures"
+	cacheKeyLoginKnownIp       = "loginKnownIp"
 	cacheKeySession            = "session"
 	cacheKeyUserSessions       = "userSessions"
 	cacheKeyRateLimit          = "rate"
@@ -39,6 +40,11 @@ type Interface interface {
 	// DecrLoginFailures takes back one count (a reserved attempt that didn't fail).
 	DecrLoginFailures(ctx context.Context, key string) error
 	ResetLoginFailures(ctx context.Context, key string) error
+	// RememberLoginIp records that key (a username and IP) logged in, for ttl.
+	RememberLoginIp(ctx context.Context, key string, ttl time.Duration) error
+	// IsKnownLoginIp reports whether key logged in within the ttl it was
+	// remembered for.
+	IsKnownLoginIp(ctx context.Context, key string) (bool, error)
 
 	// CountRequest counts one request for key and returns the count in the
 	// current fixed window (starting with the first request).

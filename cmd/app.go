@@ -52,6 +52,9 @@ type App struct {
 func (a *App) SetupRoutes() *gin.Engine {
 	handler.RegisterValidators()
 
+	if a.config.Env != "dev" {
+		gin.SetMode(gin.ReleaseMode) // no debug route dump or warnings in production
+	}
 	a.route = gin.New()
 	// only believe X-Forwarded-For from configured proxies, so c.ClientIP()
 	// (used for login limits and logs) can't be spoofed by clients
@@ -59,7 +62,8 @@ func (a *App) SetupRoutes() *gin.Engine {
 		a.Log.WithError(err).Panic("invalid service.trustedProxies")
 	}
 	m := a.middlewareController
-	a.route.Use(m.Request, m.AccessLog, m.RecoverMiddleware, m.LimitBody)
+	a.route.Use(m.Request, m.AccessLog, m.RecoverMiddleware, m.LimitBody,
+		middleware.Timeout(requestTimeout(a.config.Service.RequestTimeoutSeconds)))
 
 	a.route.NoRoute(handler.NoRoute)
 	a.route.GET("", handler.HelloPage)
@@ -238,4 +242,15 @@ func (a *App) Close() {
 			a.Log.WithError(err).Warn("fail to close postgres")
 		}
 	}
+}
+
+// requestTimeout: 0 means the default 15s, a negative value no limit.
+func requestTimeout(v int) time.Duration {
+	switch {
+	case v == 0:
+		return 15 * time.Second
+	case v < 0:
+		return 0
+	}
+	return time.Duration(v) * time.Second
 }

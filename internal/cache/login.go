@@ -39,6 +39,15 @@ func (c *client) ResetLoginFailures(ctx context.Context, key string) error {
 	return c.core.Del(ctx, loginFailuresKey(key)).Err()
 }
 
+func (c *client) RememberLoginIp(ctx context.Context, key string, ttl time.Duration) error {
+	return c.core.Set(ctx, cacheKeyLoginKnownIp+":"+key, 1, ttl).Err()
+}
+
+func (c *client) IsKnownLoginIp(ctx context.Context, key string) (bool, error) {
+	n, err := c.core.Exists(ctx, cacheKeyLoginKnownIp+":"+key).Result()
+	return n > 0, err
+}
+
 func (c *client) CountRequest(ctx context.Context, key string, window time.Duration) (int64, error) {
 	return incrWithWindow.Run(ctx, c.core, []string{cacheKeyRateLimit + ":" + key}, window.Milliseconds()).Int64()
 }
