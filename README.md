@@ -85,15 +85,26 @@ Set `T7_ENV=dev` locally to serve Swagger UI. Behind a load balancer, set
 ## The admin account
 
 There is one admin, the owner. Create it once per environment with the same binary and config
-as the server:
+as the server (it refuses if an admin already exists):
 
 ```
-$ backend create-admin --username <name>                        # prompts for the password
-$ printf '%s\n' "$PW" | backend create-admin --username <name>   # scripts: first line of stdin
+$ backend create-admin --username <name>
 ```
 
-It refuses if an admin already exists, so it never overwrites the password. Every account
-created through the API is a plain user.
+Every account created through the API is a plain user.
+
+The admin signs in with Google only; the password login refuses the account. To set it up:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth
+   client of type **Web application**. Add the admin app's address, with a trailing slash, as an
+   authorized redirect URI (in development `http://localhost:5181/`), and `http://localhost:8765/` for
+   [`template7-cli login`](https://github.com/Template7/cli-tool). The client secret isn't used.
+2. Set `T7_AUTH_GOOGLE_CLIENTID` to the client id, and `T7_AUTH_GOOGLE_ADMINEMAILS` to the Gmail
+   or Google Workspace addresses that may sign in, comma separated. All of them share the one
+   admin account; the log says which one signed in.
+
+Until both are set, nobody can sign in as the admin. Removing an address stops new sign-ins, but
+sessions already open last until they expire or the admin calls `POST /api/v1/logout/all`.
 
 ## Operations
 

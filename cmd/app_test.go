@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -45,10 +46,12 @@ func newTestApp(t *testing.T) *testApp {
 	cfg := &config.Config{Env: "test"}
 	cfg.Auth.RbacModelPath = "../config/rbac_model.conf"
 	cfg.Auth.JwtSecret = "e2e-secret-0123456789abcdef0123456789"
+	cfg.Auth.Google.ClientId = "e2e-client"
+	cfg.Auth.Google.AdminEmails = []string{"owner@gmail.com"}
 
 	client, core := dbtest.New(t)
 	mem := cachetest.New()
-	authSvc := auth.New(client, core, mem, nil, log, cfg)
+	authSvc := auth.New(client, core, mem, nil, fakeGoogle{}, log, cfg)
 	userSvc := user.New(authSvc, client, mem, log)
 	ids, _ := idgen.New(0)
 	walletSvc := wallet.New(client, ids, log)
@@ -63,6 +66,26 @@ func newTestApp(t *testing.T) *testApp {
 		middleware.New(userSvc, authSvc, mem, cfg, log),
 		authSvc, client, ids, core, nil, nil, cfg, log) // Close isn't called in tests
 	return &testApp{t: t, router: app.SetupRoutes(), users: userSvc, cache: mem}
+}
+
+// fakeGoogle takes "<email>.<anything>" as a valid ID token of that Gmail account.
+type fakeGoogle struct{}
+
+func (fakeGoogle) Verify(_ context.Context, idToken string) (auth.GoogleIdentity, error) {
+	email, _, ok := strings.Cut(idToken, "@gmail.com.")
+	if !ok {
+		return auth.GoogleIdentity{}, errors.New("bad token")
+	}
+	return auth.GoogleIdentity{Email: email + "@gmail.com", EmailVerified: true}, nil
+}
+
+func (a *testApp) loginAdmin() string {
+	a.t.Helper()
+	r := a.do(http.MethodPost, "/api/v1/login/google", "", map[string]string{"idToken": "owner@gmail.com." + rand.Text() + ".sig"})
+	a.expect(r, http.StatusOK, 3000)
+	var d struct{ AccessToken string }
+	_ = json.Unmarshal(r.Data, &d)
+	return d.AccessToken
 }
 
 type resp struct {
@@ -174,10 +197,10 @@ func TestEndToEnd(t *testing.T) {
 	ctx := context.Background()
 
 	// the admin comes from the create-admin command
-	if _, err := a.users.CreateAdmin(ctx, "admin", "pass-admin"); err != nil {
+	if _, err := a.users.CreateAdmin(ctx, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	admin := a.login("admin", "pass-admin")
+	admin := a.loginAdmin()
 
 	a.createUser(admin, "alice", true)
 	a.createUser(admin, "bob", true)
@@ -310,10 +333,10 @@ func (a *testApp) loginTokens(username, password string) loginData {
 func (a *testApp) bootstrapAdmin() string {
 	a.t.Helper()
 	ctx := context.Background()
-	if _, err := a.users.CreateAdmin(ctx, "admin", "pass-admin"); err != nil {
+	if _, err := a.users.CreateAdmin(ctx, "admin"); err != nil {
 		a.t.Fatal(err)
 	}
-	return a.login("admin", "pass-admin")
+	return a.loginAdmin()
 }
 
 func (a *testApp) raw(method, path string, header map[string]string, body interface{}) *httptest.ResponseRecorder {
@@ -378,7 +401,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 			t.Fatalf("role = %v, %v; want user", info.GetRole(), err)
 		}
 		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+d.UserId+"/role", admin, map[string]string{"role": "admin"}), http.StatusNotFound, code(t7Error.RouteNotFound))
-		if _, err := a.users.CreateAdmin(context.Background(), "admin2", "password1"); !errors.Is(err, user.ErrAdminExists) {
+		if _, err := a.users.CreateAdmin(context.Background(), "admin2"); !errors.Is(err, user.ErrAdminExists) {
 			t.Fatalf("second admin: %v", err)
 		}
 	})
@@ -785,5 +808,36 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 			last = a.do(http.MethodPost, "/api/v1/wallets/"+wallet+"/withdraw-requests", alice, map[string]interface{}{"currency": "usd", "amount": 1})
 		}
 		a.expect(last, http.StatusTooManyRequests, code(t7Error.TooManyRequests))
+	})
+}
+
+func TestEndToEnd_AdminGoogleLogin(t *testing.T) {
+	a := newTestApp(t)
+	a.createUser(a.bootstrapAdmin(), "alice", true)
+
+	post := func(idToken string) resp {
+		return a.do(http.MethodPost, "/api/v1/login/google", "", map[string]string{"idToken": idToken})
+	}
+
+	t.Run("the client id is public", func(t *testing.T) {
+		r := a.do(http.MethodGet, "/api/v1/login/google", "", nil)
+		a.expect(r, http.StatusOK, 3000)
+		if string(r.Data) != `{"clientId":"e2e-client"}` {
+			t.Fatalf("config = %s", r.Data)
+		}
+	})
+
+	t.Run("gives an admin session", func(t *testing.T) {
+		a.expect(a.do(http.MethodGet, "/admin/v1/users", a.loginAdmin(), nil), http.StatusOK, 3000)
+	})
+
+	t.Run("refuses other accounts and bad tokens", func(t *testing.T) {
+		a.expect(post("stranger@gmail.com.x.sig"), http.StatusForbidden, code(t7Error.GoogleAccountNotAllowed))
+		a.expect(post("garbage"), http.StatusUnauthorized, code(t7Error.GoogleSignInFail))
+		a.expect(post(""), http.StatusBadRequest, code(t7Error.InvalidBody))
+	})
+
+	t.Run("users still log in with a password", func(t *testing.T) {
+		a.login("alice", "pass-alice")
 	})
 }

@@ -31,6 +31,12 @@ previous page; `nextCursor` is empty on the last page.
 with `jti`, session `sid`, `iss`, `aud` and `kid`) and a `refreshToken`. Send
 `Authorization: Bearer <accessToken>`; the `Bearer` scheme is required.
 
+**The admin** signs in with Google only; `login/native` refuses the account like a wrong
+password. `GET /api/v1/login/google` returns the OAuth `clientId` to ask Google for an ID token
+with, and `POST /api/v1/login/google` with that `idToken` returns the same token pair. Only the
+accounts in `auth.google.adminEmails` are accepted (others: 403, code 1069), and each ID token
+works once (again, or invalid: 401, code 1068).
+
 **Refresh.** `POST /api/v1/login/refresh` with the refresh token returns a new pair, and the
 old refresh token stops working. A retry with the same refresh token within 30 s (a lost
 response, two tabs) gets the same new pair; presenting an older one ends the session.
@@ -150,6 +156,7 @@ are written in the same transaction as the change, and kept after users are dele
 | Limit | Default | When exceeded |
 |:------|:--------|:--------------|
 | Money routes | 60 per minute per user | 429 with `Retry-After` |
+| Admin sign-in with Google | 20 per minute per IP | 429 with `Retry-After` |
 | Token refresh | 60 per minute per IP | 429 with `Retry-After` |
 | Password and profile changes | 20 per minute per user | 429 with `Retry-After` |
 | Request body | 1 MiB | 413 |
@@ -198,3 +205,5 @@ Codes are stable API: they never change meaning, and retired codes are not reuse
 | 1065 | 409 | `TooManyPendingRequests` | too many requests of this kind waiting for approval |
 | 1066 | 404 | `RequestNotFound` | request not found |
 | 1067 | 409 | `RequestNotPending` | the request was already approved, rejected or cancelled |
+| 1068 | 401 | `GoogleSignInFail` | Google sign-in failed, try again |
+| 1069 | 403 | `GoogleAccountNotAllowed` | this Google account can't sign in here |

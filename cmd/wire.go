@@ -36,6 +36,7 @@ func InitializeApp() *App {
 		handler.NewAuditController,
 		handler.NewDashboardController,
 		auth.New,
+		auth.NewGoogleVerifier,
 		user.New,
 		wallet.New,
 		audit.New,
@@ -56,6 +57,7 @@ func InitializeCli() *Cli {
 		db.New,
 		cache.New,
 		auth.New,
+		auth.NewGoogleVerifier,
 		user.New,
 	)
 	return &Cli{}

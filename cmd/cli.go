@@ -1,14 +1,10 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/Template7/backend/internal/t7Error"
@@ -16,7 +12,6 @@ import (
 	"github.com/Template7/common/logger"
 	"github.com/casbin/casbin/v3/persist"
 	"github.com/redis/go-redis/v9"
-	"golang.org/x/term"
 	"gorm.io/gorm"
 )
 
@@ -43,8 +38,8 @@ func (c *Cli) Close() {
 
 const usage = `usage:
   backend                                 run the server
-  backend create-admin --username NAME    create the one admin account; the password is
-                                          prompted for, or read from the first line of stdin
+  backend create-admin --username NAME    create the one admin account, for the Google
+                                          accounts in auth.google.adminEmails
 `
 
 // runCommand runs the command named in args and returns the exit status.
@@ -65,55 +60,19 @@ func createAdmin(args []string) int {
 		fmt.Fprint(os.Stderr, usage)
 		return 2
 	}
-	password, err := readPassword(os.Stdin)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "create-admin:", err)
-		return 1
-	}
 
 	cli := InitializeCli()
 	defer cli.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	userId, err := cli.users.CreateAdmin(ctx, *username, password)
+	userId, err := cli.users.CreateAdmin(ctx, *username)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "create-admin:", describe(err))
 		return 1
 	}
 	fmt.Printf("admin %q created (id %s)\n", *username, userId)
 	return 0
-}
-
-// readPassword prompts twice on a terminal, else reads the first line of in
-// (for scripts: `printf '%s\n' "$PW" | backend create-admin ...`).
-func readPassword(in *os.File) (string, error) {
-	fd := int(in.Fd())
-	if !term.IsTerminal(fd) {
-		line, err := bufio.NewReader(in).ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return "", err
-		}
-		return strings.TrimRight(line, "\r\n"), nil
-	}
-	ask := func(prompt string) (string, error) {
-		fmt.Fprint(os.Stderr, prompt)
-		b, err := term.ReadPassword(fd)
-		fmt.Fprintln(os.Stderr)
-		return string(b), err
-	}
-	first, err := ask("Password: ")
-	if err != nil {
-		return "", err
-	}
-	again, err := ask("Repeat password: ")
-	if err != nil {
-		return "", err
-	}
-	if first != again {
-		return "", errors.New("passwords don't match")
-	}
-	return first, nil
 }
 
 // describe makes service errors readable on a terminal.
