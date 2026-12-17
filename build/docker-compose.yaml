@@ -15,6 +15,9 @@ services:
       T7_ENV: dev
       T7_LOG_FORMAT: console
       T7_AUTH_JWTSECRET: ${T7_AUTH_JWTSECRET:?set T7_AUTH_JWTSECRET (openssl rand -hex 32)}
+      # admin sign-in, see "The admin account" in the README
+      T7_AUTH_GOOGLE_CLIENTID: ${T7_AUTH_GOOGLE_CLIENTID:-}
+      T7_AUTH_GOOGLE_ADMINEMAILS: ${T7_AUTH_GOOGLE_ADMINEMAILS:-}
       T7_DB_POSTGRES_HOST: postgres
       T7_DB_POSTGRES_PASSWORD: template7
       T7_CACHE_HOST: redis:6379

@@ -21,9 +21,10 @@ const statusCacheTtl = 30 * time.Second
 
 type Service interface {
 	// CreateAdmin creates the one admin account, activated, with a default
-	// wallet (the create-admin command). It returns ErrAdminExists if there is
+	// wallet (the create-admin command). It has no usable password: the admin
+	// signs in with Google. It returns ErrAdminExists if there is
 	// already an admin.
-	CreateAdmin(ctx context.Context, username, password string) (userId string, err error)
+	CreateAdmin(ctx context.Context, username string) (userId string, err error)
 	// CreateUser creates an initialized account with the user role (the request
 	// has no role: the only admin is made by CreateAdmin) and a default wallet, and returns
 	// its id and a one-time activation code. The code is empty if it couldn't be

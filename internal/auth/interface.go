@@ -16,9 +16,16 @@ const (
 )
 
 type Auth interface {
-	// Login checks the credentials, starts a session and returns its tokens.
+	// Login checks a user's credentials, starts a session and returns its tokens.
+	// The admin is refused: it signs in with LoginAdminWithGoogle only.
 	// Failed attempts are limited per username and per clientIp (may be empty).
 	Login(ctx context.Context, username string, password string, clientIp string) (Tokens, error)
+	// LoginAdminWithGoogle starts a session for the admin account, given a Google ID
+	// token for one of the emails in auth.google.adminEmails. Each token works once.
+	LoginAdminWithGoogle(ctx context.Context, idToken string) (Tokens, error)
+	// GoogleClientId is the OAuth client to request that ID token for; empty when
+	// Google sign-in isn't configured.
+	GoogleClientId() string
 	// Refresh exchanges a refresh token for a new pair (the old one stops working).
 	Refresh(ctx context.Context, refreshToken string) (Tokens, error)
 	// Logout ends the session the token belongs to.

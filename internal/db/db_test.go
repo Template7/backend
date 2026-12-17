@@ -160,6 +160,20 @@ func TestHasUserWithRole(t *testing.T) {
 	}
 }
 
+func TestGetUserWithRole(t *testing.T) {
+	c, core := dbtest.New(t)
+	u, _ := dbtest.SeedUser(t, core, "u", 0)
+	core.Exec(`INSERT INTO casbin_rule (ptype, v0, v1) VALUES ('g', ?, 'user')`, u)
+	if _, err := c.GetUserWithRole(ctx, "admin"); !db.IsNotFound(err) {
+		t.Fatalf("no admin: want not found, got %v", err)
+	}
+	a, _ := dbtest.SeedUser(t, core, "a", 0)
+	core.Exec(`INSERT INTO casbin_rule (ptype, v0, v1) VALUES ('g', ?, 'admin')`, a)
+	if got, err := c.GetUserWithRole(ctx, "admin"); err != nil || got.Id != a {
+		t.Fatalf("admin = %+v, %v; want %s", got, err, a)
+	}
+}
+
 func TestLockWalletOwnerStatus(t *testing.T) {
 	c, core := dbtest.New(t)
 	_, w := dbtest.SeedUser(t, core, "u", 0)

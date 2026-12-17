@@ -50,6 +50,8 @@ const (
 	codeTooManyPendingRequests
 	codeRequestNotFound
 	codeRequestNotPending
+	codeGoogleSignInFail
+	codeGoogleAccountNotAllowed
 )
 
 var (
@@ -252,6 +254,19 @@ var (
 		Code:    codeRequestNotPending,
 		Message: "the request was already approved, rejected or cancelled",
 		status:  http.StatusConflict,
+	}
+
+	GoogleSignInFail = &Error{
+		Code:    codeGoogleSignInFail,
+		Message: "Google sign-in failed, try again",
+		status:  http.StatusUnauthorized,
+	}
+
+	// GoogleAccountNotAllowed: a valid Google account, but not one of the admin's.
+	GoogleAccountNotAllowed = &Error{
+		Code:    codeGoogleAccountNotAllowed,
+		Message: "this Google account can't sign in here",
+		status:  http.StatusForbidden,
 	}
 
 	NotReady = &Error{

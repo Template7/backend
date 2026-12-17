@@ -34,3 +34,9 @@ func (c *client) HasUserWithRole(ctx context.Context, role string) (bool, error)
 	err := c.db(ctx).Table("casbin_rule").Where("ptype = 'g' AND v1 = ?", role).Count(&n).Error
 	return n > 0, err
 }
+
+func (c *client) GetUserWithRole(ctx context.Context, role string) (data models.User, err error) {
+	ids := c.db(ctx).Table("casbin_rule").Select("v0").Where("ptype = 'g' AND v1 = ?", role)
+	err = c.db(ctx).Where("id::text IN (?)", ids).Order("id").Take(&data).Error
+	return
+}

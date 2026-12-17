@@ -64,6 +64,16 @@ type Config struct {
 			MaxFailuresPerAccount int
 			WindowMinutes         int
 		}
+		// Google: how the admin signs in (the only way; users have passwords).
+		// Without both settings nobody can sign in as the admin.
+		Google struct {
+			// ClientId of the OAuth 2.0 client (type "Web application") in the
+			// Google Cloud console. Not a secret.
+			ClientId string
+			// AdminEmails are the Google accounts that may sign in as the admin:
+			// Gmail or Google Workspace addresses.
+			AdminEmails []string
+		}
 	}
 	// RateLimit: requests per minute; 0 uses the default.
 	RateLimit struct {

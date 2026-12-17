@@ -5,6 +5,21 @@ type HttpLoginReq struct {
 	Password string `json:"password" binding:"required,max=72" example:"password"`
 }
 
+type HttpGoogleLoginReq struct {
+	// IdToken is the Google ID token (a JWT) issued to the client id from GET /api/v1/login/google.
+	IdToken string `json:"idToken" binding:"required,max=4096" example:"eyJhbGciOiJSUzI1NiIsImtpZCI6..."`
+}
+
+type HttpGoogleLoginConfigResp struct {
+	HttpRespBase
+	Data HttpGoogleLoginConfigData `json:"data"`
+}
+
+type HttpGoogleLoginConfigData struct {
+	// ClientId is empty when Google sign-in isn't configured.
+	ClientId string `json:"clientId" example:"1234567890-abc.apps.googleusercontent.com"`
+}
+
 type HttpRefreshReq struct {
 	RefreshToken string `json:"refreshToken" binding:"required,max=200" example:"6f1c2e0a-....-4b7d.Zm9vYmFy..."`
 }

@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"errors"
 
@@ -34,12 +35,9 @@ func (s *service) CreateUser(ctx context.Context, actorId string, req *userV1.Cr
 	return userId, code, nil
 }
 
-func (s *service) CreateAdmin(ctx context.Context, username, password string) (string, error) {
+func (s *service) CreateAdmin(ctx context.Context, username string) (string, error) {
 	if n := len(username); n < 3 || n > 64 {
 		return "", t7Error.InvalidBody.WithDetail("username must be 3 to 64 characters")
-	}
-	if len(password) < 8 {
-		return "", t7Error.InvalidBody.WithDetail("password must be at least 8 bytes")
 	}
 	exists, err := s.db.HasUserWithRole(ctx, authV1.Role_admin.String())
 	if err != nil {
@@ -48,7 +46,8 @@ func (s *service) CreateAdmin(ctx context.Context, username, password string) (s
 	if exists {
 		return "", ErrAdminExists
 	}
-	return s.createAccount(ctx, audit.SystemActor, username, password, "", "",
+	// random and never shown: the column needs a hash, but nobody logs in with it
+	return s.createAccount(ctx, audit.SystemActor, username, rand.Text(), "", "",
 		authV1.Role_admin, authV1.AccountStatus_activated)
 }
 
