@@ -393,10 +393,9 @@ func TestCreateUser_RoleFailureLeavesNoAudit(t *testing.T) {
 
 func TestCreateAdmin_OnlyOnce(t *testing.T) {
 	f := setup(t)
-	wantCode(t, errOf(f.svc.CreateAdmin(ctx, "me", "password1")), t7Error.InvalidBody) // short username
-	wantCode(t, errOf(f.svc.CreateAdmin(ctx, "owner", "short")), t7Error.InvalidBody)  // short password
+	wantCode(t, errOf(f.svc.CreateAdmin(ctx, "me")), t7Error.InvalidBody) // short username
 
-	id, err := f.svc.CreateAdmin(ctx, "owner", "password1")
+	id, err := f.svc.CreateAdmin(ctx, "owner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +408,7 @@ func TestCreateAdmin_OnlyOnce(t *testing.T) {
 	if n := dbtest.Count(t, f.core, &models.Wallet{}); n != 1 {
 		t.Fatalf("wallets = %d, want 1", n)
 	}
-	if _, err := f.svc.CreateAdmin(ctx, "other", "password1"); !errors.Is(err, ErrAdminExists) {
+	if _, err := f.svc.CreateAdmin(ctx, "other"); !errors.Is(err, ErrAdminExists) {
 		t.Fatalf("second admin: %v", err)
 	}
 	rows := auditLog(t, f.core)

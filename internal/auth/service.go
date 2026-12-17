@@ -61,6 +61,7 @@ type service struct {
 	db         db.UserRepo
 	cache      cache.Interface
 	limits     loginLimits
+	google     googleLogin
 	ttl        tokenTtls
 	log        *logger.Logger
 	lastReload atomic.Int64 // unix nanos of the last on-demand policy reload
@@ -99,7 +100,7 @@ type loginLimits struct {
 }
 
 // New builds the auth service. watcher may be nil (single instance, tests).
-func New(db db.Client, dbCore *gorm.DB, cache cache.Interface, watcher persist.Watcher, log *logger.Logger, cfg *config.Config) Auth {
+func New(db db.Client, dbCore *gorm.DB, cache cache.Interface, watcher persist.Watcher, google GoogleVerifier, log *logger.Logger, cfg *config.Config) Auth {
 	keys, err := newSigningKeys(cfg.Auth.JwtSecret, cfg.Auth.JwtPreviousSecrets)
 	if err != nil {
 		log.WithError(err).Panic("invalid jwt secrets: set auth.jwtSecret / T7_AUTH_JWTSECRET")
@@ -133,6 +134,7 @@ func New(db db.Client, dbCore *gorm.DB, cache cache.Interface, watcher persist.W
 		db:     db,
 		cache:  cache,
 		limits: newLoginLimits(cfg),
+		google: newGoogleLogin(cfg, google),
 		ttl:    newTokenTtls(cfg),
 		log:    log.WithService("auth"),
 	}
@@ -151,6 +153,9 @@ func New(db db.Client, dbCore *gorm.DB, cache cache.Interface, watcher persist.W
 		}
 	}
 
+	if !s.google.enabled() {
+		s.log.Warn("nobody can sign in as the admin: set auth.google.clientId and auth.google.adminEmails")
+	}
 	s.log.Debug("auth service initialized")
 	return s
 }

@@ -923,8 +923,82 @@
                 }
             }
         },
+        "/api/v1/login/google": {
+            "get": {
+                "description": "The OAuth client id the admin app asks Google for an ID token with; empty when not configured.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Google sign-in settings",
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpGoogleLoginConfigResp"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Signs in as the admin with a Google ID token. Only the configured Google accounts are accepted,\nand each ID token works once.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Admin login with Google",
+                "parameters": [
+                    {
+                        "description": "Request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpGoogleLoginReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpLoginResp"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "401": {
+                        "description": "invalid, expired or already used ID token, or not configured",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "403": {
+                        "description": "not one of the admin's Google accounts",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/types.HttpRespError"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/login/native": {
             "post": {
+                "description": "For users. The admin is refused (401) and signs in with Google instead.",
                 "produces": [
                     "application/json"
                 ],
@@ -2369,6 +2443,50 @@
                 "requestId": {
                     "type": "string",
                     "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
+                }
+            }
+        },
+        "types.HttpGoogleLoginConfigData": {
+            "type": "object",
+            "properties": {
+                "clientId": {
+                    "description": "ClientId is empty when Google sign-in isn't configured.",
+                    "type": "string",
+                    "example": "1234567890-abc.apps.googleusercontent.com"
+                }
+            }
+        },
+        "types.HttpGoogleLoginConfigResp": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer",
+                    "example": 3000
+                },
+                "data": {
+                    "$ref": "#/definitions/types.HttpGoogleLoginConfigData"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "ok"
+                },
+                "requestId": {
+                    "type": "string",
+                    "example": "b8974256-1f17-477f-8638-c7ebbac656d7"
+                }
+            }
+        },
+        "types.HttpGoogleLoginReq": {
+            "type": "object",
+            "required": [
+                "idToken"
+            ],
+            "properties": {
+                "idToken": {
+                    "description": "IdToken is the Google ID token (a JWT) issued to the client id from GET /api/v1/login/google.",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "example": "eyJhbGciOiJSUzI1NiIsImtpZCI6..."
                 }
             }
         },

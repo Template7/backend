@@ -75,6 +75,8 @@ type UserRepo interface {
 	ListUsers(ctx context.Context, afterId string, limit int) ([]models.User, error)
 	// HasUserWithRole reports whether the stored RBAC rules give anyone role.
 	HasUserWithRole(ctx context.Context, role string) (bool, error)
+	// GetUserWithRole returns the first user the stored RBAC rules give role.
+	GetUserWithRole(ctx context.Context, role string) (models.User, error)
 	// DeleteUser removes the user with its wallets and balances, and cancels the
 	// user's pending wallet requests; history is kept. It returns
 	// ErrWalletNotEmpty, deleting nothing, if any balance isn't zero.

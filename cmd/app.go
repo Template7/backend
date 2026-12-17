@@ -28,6 +28,9 @@ const (
 	// same Idempotency-Key and still be recognised as a repeat
 	idempotencyKeyRetention = 24 * time.Hour
 	idempotencyCleanupEvery = time.Hour
+
+	// googleLoginsPerIp: admin sign-ins per minute from one IP
+	googleLoginsPerIp = 20
 )
 
 type App struct {
@@ -80,6 +83,8 @@ func (a *App) SetupRoutes() *gin.Engine {
 	// login (public)
 	login := apiV1.Group("/login")
 	login.POST("/native", a.authController.NativeLogin) // limited by failed-attempt counting
+	login.GET("/google", a.authController.GoogleLoginConfig)
+	login.POST("/google", m.RateLimit("googleLogin", googleLoginsPerIp, middleware.ByIp), a.authController.GoogleLogin) // the admin
 	login.POST("/refresh", refreshLimit, a.authController.Refresh)
 
 	// Everything below needs a valid access token. Routes with m.ActiveSession

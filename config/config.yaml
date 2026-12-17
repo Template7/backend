@@ -49,6 +49,9 @@ auth:
     maxFailuresPerIp: 20 # per client IP, any username
     maxFailuresPerAccount: 50 # per username, only from IPs it hasn't logged in from in 30 days
     windowMinutes: 15
+  google: # the admin signs in with Google only; without both settings nobody can
+    clientId: "" # OAuth client id; T7_AUTH_GOOGLE_CLIENTID
+    adminEmails: [] # Google accounts allowed in as the admin; T7_AUTH_GOOGLE_ADMINEMAILS=a,b
 
 # requests per minute
 rateLimit:

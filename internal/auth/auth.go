@@ -26,6 +26,9 @@ import (
 // the IP. A blocked account is refused with BlockedAccount once its password
 // checks out (not counted as a failure). If the cache is unavailable, logins
 // are not limited (fail open).
+//
+// The admin has no password login (see LoginAdminWithGoogle): it is refused like
+// a wrong password, even with the right one.
 func (s *service) Login(ctx context.Context, username string, password string, clientIp string) (Tokens, error) {
 	keys := s.failureKeys(ctx, username, clientIp)
 	reserved, limited := s.reserveAttempt(ctx, keys)
@@ -68,14 +71,17 @@ func (s *service) checkCredentials(ctx context.Context, username string, passwor
 	if !checkPasswordHash(password, user.Password) {
 		return Tokens{}, t7Error.SignInFail
 	}
-	// only after the password, so the status can't be probed without it
-	if user.Status == authV1.AccountStatus_blocked {
-		return Tokens{}, t7Error.BlockedAccount
-	}
 
+	// everything below only after the password, so nothing can be probed without it
 	role, err := s.GetUserRole(ctx, user.Id)
 	if err != nil {
 		return Tokens{}, err
+	}
+	if role == authV1.Role_admin {
+		return Tokens{}, t7Error.SignInFail
+	}
+	if user.Status == authV1.AccountStatus_blocked {
+		return Tokens{}, t7Error.BlockedAccount
 	}
 	return s.startSession(ctx, user.Id, role, user.Status)
 }

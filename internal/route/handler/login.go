@@ -19,6 +19,7 @@ func NewAuthController(service auth.Auth) *AuthController {
 
 // NativeLogin
 // @Summary Native login
+// @Description For users. The admin is refused (401) and signs in with Google instead.
 // @Tags Auth
 // @version 1.0
 // @Param request body types.HttpLoginReq true "Request"
@@ -37,6 +38,49 @@ func (a *AuthController) NativeLogin(c *gin.Context) {
 	}
 
 	tokens, err := a.service.Login(c.Request.Context(), req.Username, req.Password, c.ClientIP())
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	writeTokens(c, tokens)
+}
+
+// GoogleLoginConfig
+// @Summary Google sign-in settings
+// @Description The OAuth client id the admin app asks Google for an ID token with; empty when not configured.
+// @Tags Auth
+// @version 1.0
+// @produce json
+// @Success 200 {object} types.HttpGoogleLoginConfigResp "Response"
+// @Router /api/v1/login/google [get]
+func (a *AuthController) GoogleLoginConfig(c *gin.Context) {
+	response.JSON(c, types.HttpGoogleLoginConfigResp{
+		HttpRespBase: response.Ok(c),
+		Data:         types.HttpGoogleLoginConfigData{ClientId: a.service.GoogleClientId()},
+	})
+}
+
+// GoogleLogin
+// @Summary Admin login with Google
+// @Description Signs in as the admin with a Google ID token. Only the configured Google accounts are accepted,
+// @Description and each ID token works once.
+// @Tags Auth
+// @version 1.0
+// @Param request body types.HttpGoogleLoginReq true "Request"
+// @produce json
+// @Success 200 {object} types.HttpLoginResp "Response"
+// @failure 400 {object} types.HttpRespError
+// @failure 401 {object} types.HttpRespError "invalid, expired or already used ID token, or not configured"
+// @failure 403 {object} types.HttpRespError "not one of the admin's Google accounts"
+// @failure 429 {object} types.HttpRespError
+// @Router /api/v1/login/google [post]
+func (a *AuthController) GoogleLogin(c *gin.Context) {
+	var req types.HttpGoogleLoginReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BindError(c, err)
+		return
+	}
+	tokens, err := a.service.LoginAdminWithGoogle(c.Request.Context(), req.IdToken)
 	if err != nil {
 		response.Error(c, err)
 		return

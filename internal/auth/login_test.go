@@ -55,11 +55,13 @@ func newRealServiceAll(t *testing.T) (Auth, *cachetest.Memory, *gorm.DB) {
 	cfg := &config.Config{}
 	cfg.Auth.RbacModelPath = "../../config/rbac_model.conf"
 	cfg.Auth.JwtSecret = testSecret
+	cfg.Auth.Google.ClientId = testClientId
+	cfg.Auth.Google.AdminEmails = []string{" Owner@Gmail.com ", "boss@example.com"}
 	cfg.Auth.Login.MaxFailuresPerUser = maxPerUser
 	cfg.Auth.Login.MaxFailuresPerIp = maxPerIp
 	cfg.Auth.Login.MaxFailuresPerAccount = maxPerAccount
 
-	s := New(client, core, mem, nil, logger.New("error", "console", "test"), cfg)
+	s := New(client, core, mem, nil, testGoogle, logger.New("error", "console", "test"), cfg)
 
 	hash, err := HashPassword("right-password")
 	if err != nil {
