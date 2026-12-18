@@ -32,8 +32,8 @@ import (
 //     refreshGrace (lost response, two tabs refreshing at once) gets the same new
 //     refresh token instead of looking like a replay. A replay after that ends the
 //     session, since it means the token was copied.
-//   - Refreshing extends the session (refreshTokenTtlHours), but never past
-//     maxSessionDays after login: then the user has to log in again.
+//   - Refreshing extends the session (sessionIdleMinutes), but never past
+//     sessionMaxHours after login: then the user has to log in again.
 //   - Logout deletes the session; LogoutAll deletes all of a user's sessions.
 
 // refreshGrace: how long after a rotation the previous refresh token may be

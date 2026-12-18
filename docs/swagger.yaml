@@ -508,7 +508,7 @@ definitions:
         type: integer
       refreshExpiresIn:
         description: 'RefreshExpiresIn: seconds until the session ends if not refreshed.'
-        example: 604800
+        example: 1800
         type: integer
       refreshToken:
         description: |-

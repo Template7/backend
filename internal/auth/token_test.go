@@ -18,7 +18,7 @@ func newTestService(secret string) *service {
 	return &service{
 		keys:  mustKeys(secret),
 		cache: cachetest.New(),
-		ttl:   tokenTtls{access: defaultAccessTokenTtl, session: cache.SessionLimits{Idle: defaultRefreshTokenTtl, Max: defaultMaxSessionAge}},
+		ttl:   tokenTtls{access: defaultAccessTokenTtl, session: cache.SessionLimits{Idle: defaultSessionIdle, Max: defaultSessionMax}},
 		log:   logger.New("error", "console", "test"),
 	}
 }

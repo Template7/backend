@@ -481,7 +481,7 @@ func TestEndToEnd_Refinements(t *testing.T) {
 
 	t.Run("refresh rotates and detects replay", func(t *testing.T) {
 		tk := a.loginTokens("alice", "pass-alice")
-		if tk.TokenType != "Bearer" || tk.ExpiresIn != 600 || tk.RefreshExpiresIn != 7*24*3600 {
+		if tk.TokenType != "Bearer" || tk.ExpiresIn != 600 || tk.RefreshExpiresIn != 30*60 {
 			t.Fatalf("login data = %+v", tk)
 		}
 

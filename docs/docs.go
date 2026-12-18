@@ -2581,7 +2581,7 @@ const docTemplate = `{
                 "refreshExpiresIn": {
                     "description": "RefreshExpiresIn: seconds until the session ends if not refreshed.",
                     "type": "integer",
-                    "example": 604800
+                    "example": 1800
                 },
                 "refreshToken": {
                     "description": "RefreshToken gets a new pair from POST /api/v1/login/refresh. It can be used\nonce: each refresh returns a new one, and replaying an old one ends the session.",
