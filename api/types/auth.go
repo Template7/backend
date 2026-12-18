@@ -40,5 +40,5 @@ type HttpLoginRespData struct {
 	// once: each refresh returns a new one, and replaying an old one ends the session.
 	RefreshToken string `json:"refreshToken" example:"6f1c2e0a-....-4b7d.Zm9vYmFy..."`
 	// RefreshExpiresIn: seconds until the session ends if not refreshed.
-	RefreshExpiresIn int64 `json:"refreshExpiresIn" example:"604800"`
+	RefreshExpiresIn int64 `json:"refreshExpiresIn" example:"1800"`
 }

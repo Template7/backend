@@ -42,8 +42,8 @@ auth:
   jwtSecret: "" # set via T7_AUTH_JWTSECRET (min 32 chars)
   jwtPreviousSecrets: [] # verify-only, for rotation; T7_AUTH_JWTPREVIOUSSECRETS=a,b
   accessTokenTtlMinutes: 10
-  refreshTokenTtlHours: 168 # sliding: each refresh extends the session...
-  maxSessionDays: 30 # ...but never past this long after login
+  sessionIdleMinutes: 30 # sliding: each refresh extends the session...
+  sessionMaxHours: 24 # ...but never past this long after login
   login:
     maxFailuresPerUser: 5 # per username and client IP
     maxFailuresPerIp: 20 # per client IP, any username
