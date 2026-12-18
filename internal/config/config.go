@@ -50,12 +50,12 @@ type Config struct {
 		// only verify the signature, so a logged-out access token keeps working on
 		// them until it expires.
 		AccessTokenTtlMinutes int
-		// RefreshTokenTtlHours: a session ends if not refreshed for this long (default 168).
-		RefreshTokenTtlHours int
-		// MaxSessionDays: a session ends this long after login however often it
-		// is refreshed; the user logs in again (default 30).
-		MaxSessionDays int
-		Login          struct {
+		// SessionIdleMinutes: a session ends if not refreshed for this long (default 30).
+		SessionIdleMinutes int
+		// SessionMaxHours: a session ends this long after login however often it
+		// is refreshed; the user logs in again (default 24).
+		SessionMaxHours int
+		Login           struct {
 			// failed logins allowed within the window, 0 uses the default:
 			// per username and client IP (5), per client IP (20), and per
 			// username from IPs it hasn't logged in from in 30 days (50)

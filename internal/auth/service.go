@@ -76,18 +76,18 @@ func newTokenTtls(cfg *config.Config) tokenTtls {
 	t := tokenTtls{
 		access: time.Duration(cfg.Auth.AccessTokenTtlMinutes) * time.Minute,
 		session: cache.SessionLimits{
-			Idle: time.Duration(cfg.Auth.RefreshTokenTtlHours) * time.Hour,
-			Max:  time.Duration(cfg.Auth.MaxSessionDays) * 24 * time.Hour,
+			Idle: time.Duration(cfg.Auth.SessionIdleMinutes) * time.Minute,
+			Max:  time.Duration(cfg.Auth.SessionMaxHours) * time.Hour,
 		},
 	}
 	if t.access <= 0 {
 		t.access = defaultAccessTokenTtl
 	}
 	if t.session.Idle <= 0 {
-		t.session.Idle = defaultRefreshTokenTtl
+		t.session.Idle = defaultSessionIdle
 	}
 	if t.session.Max <= 0 {
-		t.session.Max = defaultMaxSessionAge
+		t.session.Max = defaultSessionMax
 	}
 	return t
 }

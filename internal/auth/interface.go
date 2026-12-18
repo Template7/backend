@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	defaultAccessTokenTtl  = 10 * time.Minute
-	defaultRefreshTokenTtl = 7 * 24 * time.Hour
-	defaultMaxSessionAge   = 30 * 24 * time.Hour
+	defaultAccessTokenTtl = 10 * time.Minute
+	defaultSessionIdle    = 30 * time.Minute
+	defaultSessionMax     = 24 * time.Hour
 )
 
 type Auth interface {

@@ -41,9 +41,9 @@ works once (again, or invalid: 401, code 1068).
 old refresh token stops working. A retry with the same refresh token within 30 s (a lost
 response, two tabs) gets the same new pair; presenting an older one ends the session.
 
-**Session length.** A session expires after 7 days without a refresh, and 30 days after
+**Session length.** A session expires after 30 minutes without a refresh, and 24 hours after
 login however often it is refreshed. `refreshExpiresIn` says how long it has left
-(`auth.accessTokenTtlMinutes`, `auth.refreshTokenTtlHours`, `auth.maxSessionDays`).
+(`auth.accessTokenTtlMinutes`, `auth.sessionIdleMinutes`, `auth.sessionMaxHours`).
 
 **Ending sessions.** `POST /api/v1/logout` ends the current session, `POST /api/v1/logout/all`
 all of the caller's sessions, and a password change all *other* sessions. Money, account and
