@@ -66,7 +66,7 @@ func TestCodesAreStable(t *testing.T) {
 		PayloadTooLarge:        1058,
 		RouteNotFound:          1059,
 		WalletNotEmpty:         1060,
-		CannotChangeOwnAccount: 1061,
+		CannotChangeAdmin:      1061,
 		BalanceLimitExceeded:   1063,
 		ReceiverNotActive:      1064,
 		TooManyPendingRequests: 1065,

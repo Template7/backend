@@ -194,9 +194,9 @@ func (u *UserController) UpdateUser(c *gin.Context) {
 // @Tags Admin
 // @version 1.0
 // @produce json
-// @Description Refused while the user's wallets hold money, and for your own account.
+// @Description Refused while the user's wallets hold money, and for the admin account.
 // @Success 200 {object} types.HttpRespBase "Response"
-// @failure 400 {object} types.HttpRespError "own account (code 1061)"
+// @failure 400 {object} types.HttpRespError "the admin account (code 1061)"
 // @failure 404 {object} types.HttpRespError "user not found"
 // @failure 409 {object} types.HttpRespError "wallets not empty (code 1060)"
 // @Security BearerAuth

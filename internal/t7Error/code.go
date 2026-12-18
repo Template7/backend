@@ -43,7 +43,7 @@ const (
 	codePayloadTooLarge
 	codeRouteNotFound
 	codeWalletNotEmpty
-	codeCannotChangeOwnAccount
+	codeCannotChangeAdmin
 	_ // retired: LastAdmin
 	codeBalanceLimitExceeded
 	codeReceiverNotActive
@@ -220,9 +220,9 @@ var (
 		status:  http.StatusConflict,
 	}
 
-	CannotChangeOwnAccount = &Error{
-		Code:    codeCannotChangeOwnAccount,
-		Message: "admins can't block or delete their own account",
+	CannotChangeAdmin = &Error{
+		Code:    codeCannotChangeAdmin,
+		Message: "the admin account can't be blocked or deleted",
 		status:  http.StatusBadRequest,
 	}
 

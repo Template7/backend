@@ -628,13 +628,14 @@ func TestEndToEnd_AccountAndAdmin(t *testing.T) {
 		a.expect(a.do(http.MethodPut, "/admin/v1/users/nobody/status", admin, map[string]string{"status": "blocked"}), http.StatusNotFound, code(t7Error.UserNotfound))
 	})
 
-	t.Run("admins can't lock themselves out", func(t *testing.T) {
+	t.Run("the admin account can't be changed", func(t *testing.T) {
 		r := a.do(http.MethodGet, "/api/v1/me", admin, nil)
 		a.expect(r, http.StatusOK, 3000)
 		var me struct{ UserId string }
 		_ = json.Unmarshal(r.Data, &me)
-		own := code(t7Error.CannotChangeOwnAccount)
+		own := code(t7Error.CannotChangeAdmin)
 		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+me.UserId+"/status", admin, map[string]string{"status": "blocked"}), http.StatusBadRequest, own)
+		a.expect(a.do(http.MethodPut, "/admin/v1/users/"+me.UserId+"/status", admin, map[string]string{"status": "activated"}), http.StatusBadRequest, own)
 		a.expect(a.do(http.MethodDelete, "/admin/v1/users/"+me.UserId, admin, nil), http.StatusBadRequest, own)
 	})
 
