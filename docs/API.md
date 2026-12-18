@@ -134,7 +134,7 @@ There is one admin, the owner (see the README). Admin routes are under `/admin/v
 | `GET /admin/v1/users/{userId}/wallets` | The user's wallets and balances (empty for an unknown user) |
 | `GET /admin/v1/wallets/{walletId}/history` | Any wallet's history, oldest first (or `?order=desc`), paged; 404 for an unknown wallet |
 
-The admin can't block or delete their own account (400, code 1061).
+The admin account can't be blocked, deleted or have its status changed (400, code 1061).
 
 **Audit log.** `GET /admin/v1/audit-log` lists admin actions, newest first: who (`actorId`) did
 what (`action`) to whom (`targetId`: a user, or a wallet for money actions), with the
@@ -199,7 +199,7 @@ Codes are stable API: they never change meaning, and retired codes are not reuse
 | 1058 | 413 | `PayloadTooLarge` | request body too large |
 | 1059 | 404 | `RouteNotFound` | no such endpoint |
 | 1060 | 409 | `WalletNotEmpty` | the user's wallets still hold money |
-| 1061 | 400 | `CannotChangeOwnAccount` | admins can't block or delete their own account |
+| 1061 | 400 | `CannotChangeAdmin` | the admin account can't be blocked or deleted |
 | 1063 | 400 | `BalanceLimitExceeded` | the balance would exceed its maximum |
 | 1064 | 409 | `ReceiverNotActive` | the receiver's account can't receive money (blocked or not activated) |
 | 1065 | 409 | `TooManyPendingRequests` | too many requests of this kind waiting for approval |

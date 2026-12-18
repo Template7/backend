@@ -406,7 +406,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Refused while the user's wallets hold money, and for your own account.",
+                "description": "Refused while the user's wallets hold money, and for the admin account.",
                 "produces": [
                     "application/json"
                 ],
@@ -431,7 +431,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "own account (code 1061)",
+                        "description": "the admin account (code 1061)",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }
@@ -586,7 +586,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "own account (code 1061) or invalid body",
+                        "description": "the admin account (code 1061) or invalid body",
                         "schema": {
                             "$ref": "#/definitions/types.HttpRespError"
                         }

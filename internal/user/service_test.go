@@ -313,13 +313,21 @@ func TestMalformedIdsAreNotFound(t *testing.T) {
 	wantCode(t, err, t7Error.InvalidBody)
 }
 
-func TestAdminCantChangeOwnAccount(t *testing.T) {
+func TestAdminAccountCantBeChanged(t *testing.T) {
 	f := setup(t)
 	me, _, _ := f.svc.CreateUser(ctx, operator, newUserReq("me"))
 	f.roles.set(me, authV1.Role_admin)
 
-	wantCode(t, f.svc.SetStatus(ctx, me, me, authV1.AccountStatus_blocked), t7Error.CannotChangeOwnAccount)
-	wantCode(t, f.svc.DeleteUser(ctx, me, me), t7Error.CannotChangeOwnAccount)
+	// by the admin, or by anyone else acting as an operator
+	for _, actor := range []string{me, operator} {
+		for _, status := range []authV1.AccountStatus{authV1.AccountStatus_blocked, authV1.AccountStatus_initialized, authV1.AccountStatus_activated} {
+			wantCode(t, f.svc.SetStatus(ctx, actor, me, status), t7Error.CannotChangeAdmin)
+		}
+		wantCode(t, f.svc.DeleteUser(ctx, actor, me), t7Error.CannotChangeAdmin)
+	}
+	if _, err := f.svc.GetStatus(ctx, me); err != nil {
+		t.Fatalf("admin must still exist: %v", err)
+	}
 }
 
 type auditRow struct {
@@ -356,7 +364,7 @@ func TestAdminActionsAreAudited(t *testing.T) {
 		t.Fatal(err)
 	}
 	// refused changes leave no entry
-	wantCode(t, f.svc.SetStatus(ctx, userId, userId, authV1.AccountStatus_blocked), t7Error.CannotChangeOwnAccount)
+	wantCode(t, f.svc.SetStatus(ctx, userId, userId, authV1.AccountStatus_blocked), t7Error.CannotChangeAdmin)
 	wantCode(t, f.svc.ActivateUser(ctx, operator, userId, "wrong"), t7Error.IncorrectVerifyCode)
 
 	want := []auditRow{

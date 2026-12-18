@@ -73,14 +73,22 @@ func (s *service) SetStatus(ctx context.Context, actorId, userId string, status 
 }
 
 // adminChange runs fn for an admin action by actorId on userId in one
-// transaction. Admins may not act on their own account (there is only one
-// admin, so it can't be blocked, deleted or locked out).
+// transaction. The admin account is never the target, whoever acts: there is
+// only one admin, so it can't be blocked, deleted or locked out.
 func (s *service) adminChange(ctx context.Context, actorId, userId string, fn func(tx db.Client) error) error {
 	if actorId == userId {
-		return t7Error.CannotChangeOwnAccount
+		return t7Error.CannotChangeAdmin
 	}
 	if !db.IsId(userId) {
 		return t7Error.UserNotfound
+	}
+	// a user with no role (or no user) isn't the admin; fn reports a missing user
+	role, err := s.auth.GetUserRole(ctx, userId)
+	if err != nil && !errors.Is(err, t7Error.UserHasNoRole) {
+		return err
+	}
+	if err == nil && role == authV1.Role_admin {
+		return t7Error.CannotChangeAdmin
 	}
 	return txErr(s.db.Transaction(ctx, fn))
 }

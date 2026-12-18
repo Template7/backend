@@ -78,7 +78,7 @@ func (u *UserController) ListUsers(c *gin.Context) {
 // @Param request body types.HttpSetUserStatusReq true "Request"
 // @produce json
 // @Success 200 {object} types.HttpRespBase "Response"
-// @failure 400 {object} types.HttpRespError "own account (code 1061) or invalid body"
+// @failure 400 {object} types.HttpRespError "the admin account (code 1061) or invalid body"
 // @failure 404 {object} types.HttpRespError "user not found"
 // @Security BearerAuth
 // @Router /admin/v1/users/{userId}/status [put]
